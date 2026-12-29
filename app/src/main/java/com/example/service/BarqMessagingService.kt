@@ -16,12 +16,11 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.MarketplaceRepository
 import com.example.data.PreferencesRepository
+import com.example.data.safeFirebaseAuth
 import com.example.model.BarqNotificationChannels
 import com.example.model.BarqNotificationExtras
 import com.example.model.NotificationPreferences
 import com.example.model.NotificationType
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
@@ -44,7 +43,7 @@ class BarqMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         Log.d(TAG, "FCM token refreshed")
-        val user = Firebase.auth.currentUser ?: return
+        val user = safeFirebaseAuth(this)?.currentUser ?: return
         serviceScope.launch {
             runCatching {
                 val db = FirebaseFirestore.getInstance(getString(R.string.firestore_database_id))

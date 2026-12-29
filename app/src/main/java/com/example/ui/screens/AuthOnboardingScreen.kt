@@ -62,6 +62,7 @@ import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.attemptAutoSignIn
+import com.example.data.isFirebaseInitialized
 import com.example.data.onGoogleSignInClicked
 import com.example.i18n.LocalBarqStrings
 import com.example.ui.components.BarqBrandBadge
@@ -83,6 +84,7 @@ fun AuthOnboardingScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
+    val firebaseReady = remember(context) { isFirebaseInitialized(context) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showTour by remember(onboardingCompleted) { mutableStateOf(!onboardingCompleted) }
@@ -320,6 +322,28 @@ fun AuthOnboardingScreen(
             }
 
             Spacer(Modifier.height(20.dp))
+
+            // Firebase config warning (prevents silent failure on CI debug APKs built without google-services.json)
+            if (!firebaseReady) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                ) {
+                    Text(
+                        text = if (languageCode == "ur") {
+                            "اس بلڈ میں Firebase کنفیگریشن موجود نہیں ہے۔ GitHub Secrets میں GOOGLE_SERVICES_JSON_B64 شامل کر کے دوبارہ APK بنائیں۔"
+                        } else {
+                            "Firebase is not configured in this build. Add GOOGLE_SERVICES_JSON_B64 in GitHub Secrets (or app/google-services.json) and rebuild."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
 
             // Error display
             if (!errorMessage.isNullOrBlank()) {

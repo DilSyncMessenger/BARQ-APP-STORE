@@ -58,6 +58,7 @@ import com.example.data.authStateFlow
 import com.example.data.isSuperAdminEmail
 import com.example.data.observeIsOnline
 import com.example.data.performSignOut
+import com.example.data.safeFirebaseAuth
 import com.example.i18n.LocalBarqStrings
 import com.example.i18n.stringsFor
 import android.content.Intent
@@ -83,11 +84,10 @@ import com.example.ui.theme.BarqAppStoreTheme
 import com.example.viewmodel.AdminViewModel
 import com.example.viewmodel.BarqViewModel
 import com.example.viewmodel.DeveloperViewModel
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -151,8 +151,9 @@ private fun BarqAppRoot(
     val scope = rememberCoroutineScope()
     val prefsRepo = remember(context) { PreferencesRepository(context) }
     val prefs by prefsRepo.preferencesFlow.collectAsStateWithLifecycle(initialValue = UserPreferences())
-    val currentUser by remember { Firebase.auth.authStateFlow() }
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    val firebaseAuth = remember(context) { safeFirebaseAuth(context) }
+    val currentUser by remember(firebaseAuth) { firebaseAuth?.authStateFlow() ?: flowOf(null) }
+        .collectAsStateWithLifecycle(initialValue = firebaseAuth?.currentUser)
 
     val darkTheme = when (prefs.themeMode) {
         "dark" -> true

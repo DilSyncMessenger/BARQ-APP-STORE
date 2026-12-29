@@ -49,8 +49,12 @@ fun Context.observeIsOnline(): Flow<Boolean> = callbackFlow {
         .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         .build()
 
-    cm.registerNetworkCallback(request, callback)
+    val registered = runCatching {
+        cm.registerNetworkCallback(request, callback)
+    }.isSuccess
     awaitClose {
-        runCatching { cm.unregisterNetworkCallback(callback) }
+        if (registered) {
+            runCatching { cm.unregisterNetworkCallback(callback) }
+        }
     }
 }.distinctUntilChanged()
