@@ -59,15 +59,18 @@ jobs:
           fi
           chmod +x gradlew || true
 
-      - name: Optional google-services.json override from secret
+      - name: Verify or decode app/google-services.json
         env:
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
-          elif [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json not found in repo or GOOGLE_SERVICES_JSON_B64 secret. Compiling without generated Firebase resources; add GOOGLE_SERVICES_JSON_B64 before shipping release builds."
           fi
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::app/google-services.json not found in GitHub repo and GOOGLE_SERVICES_JSON_B64 secret is empty. Push app/google-services.json to GitHub (or add GOOGLE_SERVICES_JSON_B64 secret) so Firebase works in the APK."
+            exit 1
+          fi
+          echo "Verified app/google-services.json is present for Firebase resource generation."
 
       - name: Accept Android SDK licenses & verify SDK path
         run: |
