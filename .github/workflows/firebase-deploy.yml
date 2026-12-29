@@ -39,6 +39,7 @@ env:
   JAVA_VERSION: "21"
   FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID || 'ai-studio-applet-webapp-60e13' }}
   FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || 'ai-studio-android-barqapps-478da2c6-da8d-4aea-b2a5-0d69ed8a5603' }}
+  ENABLE_BLAZE_FEATURES: ${{ vars.ENABLE_BLAZE_FEATURES || 'false' }}
 
 jobs:
   test-and-deploy-rules:
@@ -83,9 +84,15 @@ jobs:
           fi
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-sa.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-sa.json"
+          TARGETS="firestore:rules,firestore:indexes"
+          if [ "$ENABLE_BLAZE_FEATURES" = "true" ]; then
+            TARGETS="firestore:rules,firestore:indexes,storage"
+          else
+            echo "::notice::Spark plan mode: deploying Firestore rules & indexes only (set repo variable ENABLE_BLAZE_FEATURES=true after upgrading to Blaze for Storage rules)."
+          fi
           firebase deploy \
             --project "$FIREBASE_PROJECT_ID" \
-            --only firestore:rules,firestore:indexes,storage \
+            --only "$TARGETS" \
             --non-interactive
 
       - name: Clean up service account credential
@@ -130,6 +137,7 @@ jobs:
           } > functions/.env
 
       - name: Install Firebase CLI & Deploy Cloud Functions
+        if: env.ENABLE_BLAZE_FEATURES == 'true'
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
@@ -144,6 +152,11 @@ jobs:
             --project "$FIREBASE_PROJECT_ID" \
             --only functions \
             --non-interactive
+
+      - name: Skip Cloud Functions deploy on Spark plan
+        if: env.ENABLE_BLAZE_FEATURES != 'true'
+        run: |
+          echo "::notice::Spark plan mode: Cloud Functions build verified, deploy skipped (set repo variable ENABLE_BLAZE_FEATURES=true once Blaze billing is enabled)."
 
       - name: Clean up temporary credentials & env file
         if: always()
