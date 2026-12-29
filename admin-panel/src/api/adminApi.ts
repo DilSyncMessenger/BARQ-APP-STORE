@@ -10,7 +10,7 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { auth, db, functions, storage } from "../firebase";
+import { auth, db, functions, isBlazeEnabled, storage } from "../firebase";
 import type { AdminAnalyticsPayload } from "../types";
 
 const BOOTSTRAP_SUPER_ADMIN_EMAIL = "barqappofficial@gmail.com";
@@ -55,17 +55,30 @@ export function isStorageUnavailableError(err: unknown): boolean {
 }
 
 function isCallableUnavailable(err: unknown): boolean {
-  const code = extractFirebaseCode(err);
-  const msg = err instanceof Error ? err.message.toLowerCase() : "";
+  const code = extractFirebaseCode(err).toLowerCase();
+  const msg =
+    err instanceof Error
+      ? err.message.toLowerCase()
+      : String(err || "").toLowerCase();
   return (
     [
       "functions/not-found",
       "functions/internal",
       "functions/unavailable",
       "functions/unimplemented",
+      "functions/unknown",
+      "not-found",
+      "internal",
+      "unavailable",
+      "unimplemented",
+      "unknown",
     ].includes(code) ||
+    msg === "internal" ||
+    msg.includes("functions/internal") ||
     msg.includes("firebase functions is not configured") ||
     msg.includes("failed to fetch") ||
+    msg.includes("load failed") ||
+    msg.includes("cors") ||
     msg.includes("networkerror")
   );
 }
@@ -75,6 +88,9 @@ async function call<TReq, TRes = { success: boolean }>(
   payload: TReq,
   sparkFallback?: () => Promise<TRes>
 ): Promise<TRes> {
+  if (!isBlazeEnabled && sparkFallback) {
+    return sparkFallback();
+  }
   try {
     const fn = httpsCallable<TReq, TRes>(requireFunctions(), name);
     const res = await fn(payload);
@@ -1061,8 +1077,12 @@ export const adminApi = {
     }),
 
   // Analytics
-  getAdminAnalytics: () =>
-    call<Record<string, never>, AdminAnalyticsPayload>("getAdminAnalytics", {}),
+  getAdminAnalytics: () => {
+    if (!isBlazeEnabled) {
+      return Promise.reject(new Error("Spark mode uses live Firestore aggregates."));
+    }
+    return call<Record<string, never>, AdminAnalyticsPayload>("getAdminAnalytics", {});
+  },
 
   // System Settings
   updateSystemSettings: (payload: {
@@ -1104,7 +1124,7 @@ export async function uploadAdminAsset(
   folder: "banners" | "categories",
   file: File
 ): Promise<string> {
-  if (!storage) {
+  if (!isBlazeEnabled || !storage) {
     throw new Error("Firebase Storage requires Blaze plan. Paste an https:// image URL instead.");
   }
   const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;

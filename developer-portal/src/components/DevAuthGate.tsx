@@ -506,7 +506,7 @@ export function CompleteRegistrationCard({
     country: "Pakistan",
     description: "",
     website: "",
-    profileImageUrl: user.photoURL || "",
+    profileImageUrl: user.photoURL?.startsWith("https://") ? user.photoURL : "",
   });
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -517,7 +517,7 @@ export function CompleteRegistrationCard({
     setError("");
     setBusy(true);
     try {
-      let profileImageUrl = form.profileImageUrl.trim() || user.photoURL || "";
+      let profileImageUrl = form.profileImageUrl.trim();
       if (avatarFile) {
         try {
           profileImageUrl = await uploadDeveloperImage({

@@ -198,6 +198,7 @@ jobs:
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
           VITE_FIRESTORE_DATABASE_ID: ${{ env.FIRESTORE_DATABASE_ID }}
           VITE_FIREBASE_FUNCTIONS_REGION: ${{ vars.VITE_FIREBASE_FUNCTIONS_REGION || 'us-central1' }}
+          VITE_ENABLE_BLAZE_FEATURES: ${{ env.ENABLE_BLAZE_FEATURES }}
         run: |
           if [ -z "$VITE_FIREBASE_API_KEY" ] || [ -z "$VITE_FIREBASE_APP_ID" ]; then
             echo "::error::Missing VITE_FIREBASE_API_KEY or VITE_FIREBASE_APP_ID secrets."
@@ -262,6 +263,7 @@ jobs:
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
           VITE_FIRESTORE_DATABASE_ID: ${{ env.FIRESTORE_DATABASE_ID }}
           VITE_FIREBASE_FUNCTIONS_REGION: ${{ vars.VITE_FIREBASE_FUNCTIONS_REGION || 'us-central1' }}
+          VITE_ENABLE_BLAZE_FEATURES: ${{ env.ENABLE_BLAZE_FEATURES }}
         run: |
           if [ -z "$VITE_FIREBASE_API_KEY" ] || [ -z "$VITE_FIREBASE_APP_ID" ]; then
             echo "::error::Missing VITE_FIREBASE_API_KEY or VITE_FIREBASE_APP_ID secrets."

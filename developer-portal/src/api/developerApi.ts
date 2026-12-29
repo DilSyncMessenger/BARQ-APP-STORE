@@ -15,7 +15,7 @@ import {
   uploadBytesResumable,
   type UploadTask,
 } from "firebase/storage";
-import { auth, db, functions, storage } from "../firebase";
+import { auth, db, functions, isBlazeEnabled, storage } from "../firebase";
 import type { DeveloperAnalyticsPayload } from "../types";
 
 const MAX_APK_BYTES = 250 * 1024 * 1024; // 250 MB
@@ -59,17 +59,30 @@ export function isStorageUnavailableError(err: unknown): boolean {
 }
 
 function isCallableUnavailable(err: unknown): boolean {
-  const code = extractFirebaseCode(err);
-  const msg = err instanceof Error ? err.message.toLowerCase() : "";
+  const code = extractFirebaseCode(err).toLowerCase();
+  const msg =
+    err instanceof Error
+      ? err.message.toLowerCase()
+      : String(err || "").toLowerCase();
   return (
     [
       "functions/not-found",
       "functions/internal",
       "functions/unavailable",
       "functions/unimplemented",
+      "functions/unknown",
+      "not-found",
+      "internal",
+      "unavailable",
+      "unimplemented",
+      "unknown",
     ].includes(code) ||
+    msg === "internal" ||
+    msg.includes("functions/internal") ||
     msg.includes("firebase functions is not configured") ||
     msg.includes("failed to fetch") ||
+    msg.includes("load failed") ||
+    msg.includes("cors") ||
     msg.includes("networkerror")
   );
 }
@@ -79,6 +92,9 @@ async function call<TReq, TRes = { success: boolean }>(
   payload: TReq,
   sparkFallback?: () => Promise<TRes>
 ): Promise<TRes> {
+  if (!isBlazeEnabled && sparkFallback) {
+    return sparkFallback();
+  }
   try {
     const fn = httpsCallable<TReq, TRes>(requireFunctions(), name);
     const res = await fn(payload);
@@ -126,7 +142,7 @@ export const developerApi = {
       if (country.length < 2) throw new Error("Country is required.");
       if (description.length < 5) throw new Error("Description must be at least 5 characters.");
 
-      const website = normalizeOptionalHttpsUrl(payload.website);
+      const website = normalizeOptionalHttpsUrl(payload.website).slice(0, 500);
       const profileImageUrl = normalizeOptionalHttpsUrl(payload.profileImageUrl);
       const devRef = doc(firestore, "developers", user.uid);
       const snap = await getDoc(devRef);
@@ -173,7 +189,7 @@ export const developerApi = {
   }) =>
     call("updateDeveloperProfile", payload, async () => {
       const { user, db: firestore } = requireAuthAndDb();
-      const website = normalizeOptionalHttpsUrl(payload.website);
+      const website = normalizeOptionalHttpsUrl(payload.website).slice(0, 500);
       const profileImageUrl = normalizeOptionalHttpsUrl(payload.profileImageUrl);
       await updateDoc(doc(firestore, "developers", user.uid), {
         fullName: payload.fullName.trim().slice(0, 100),
@@ -401,11 +417,15 @@ export const developerApi = {
       return { success: true };
     }),
 
-  getDeveloperAnalytics: () =>
-    call<Record<string, never>, DeveloperAnalyticsPayload>(
+  getDeveloperAnalytics: () => {
+    if (!isBlazeEnabled) {
+      return Promise.reject(new Error("Spark mode uses owned Firestore totals."));
+    }
+    return call<Record<string, never>, DeveloperAnalyticsPayload>(
       "getDeveloperAnalytics",
       {}
-    ),
+    );
+  },
 };
 
 /**
@@ -456,7 +476,9 @@ export function startResumableApkUpload(params: {
   file: File;
   onProgress: (pct: number) => void;
 }): { task: UploadTask; storagePath: string; done: Promise<string> } {
-  if (!storage) throw new Error("Firebase Storage is not configured.");
+  if (!isBlazeEnabled || !storage) {
+    throw new Error("Firebase Storage is not configured.");
+  }
   const cleanName = params.file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
   const safeFile = cleanName.toLowerCase().endsWith(".apk")
     ? `${Date.now()}_${cleanName}`
@@ -498,7 +520,9 @@ export async function uploadDeveloperImage(params: {
   appFolderId?: string;
   file: File;
 }): Promise<string> {
-  if (!storage) throw new Error("Firebase Storage is not configured.");
+  if (!isBlazeEnabled || !storage) {
+    throw new Error("Firebase Storage is not configured.");
+  }
   if (!["image/png", "image/jpeg", "image/webp"].includes(params.file.type)) {
     throw new Error("Only PNG, JPEG, or WebP images are permitted.");
   }

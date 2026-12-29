@@ -22,6 +22,8 @@ const functionsRegion =
   import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION || "us-central1";
 
 export const isFirebaseConfigured = Boolean(apiKey && appId);
+export const isBlazeEnabled =
+  import.meta.env.VITE_ENABLE_BLAZE_FEATURES === "true";
 
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
