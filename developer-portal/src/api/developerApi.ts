@@ -159,11 +159,14 @@ export const developerApi = {
           updatedAt: serverTimestamp(),
         });
       } else {
+        const email =
+          (user.email || "").trim().slice(0, 200) ||
+          `${user.uid}@barq.local`.slice(0, 200);
         await setDoc(devRef, {
           developerId: user.uid,
           fullName,
           developerName,
-          email: (user.email || "").trim().slice(0, 200),
+          email,
           mobileNumber: (payload.mobileNumber || "").trim().slice(0, 40),
           country,
           description,
@@ -247,6 +250,27 @@ export const developerApi = {
       payload,
       async () => {
         const { user, db: firestore } = requireAuthAndDb();
+        const appName = payload.appName.trim().slice(0, 80);
+        const shortDescription = payload.shortDescription.trim().slice(0, 200);
+        const fullDescription = payload.fullDescription.trim().slice(0, 4000);
+        const versionName = payload.versionName.trim().slice(0, 40);
+        const categoryId = payload.categoryId.trim().slice(0, 128);
+        const categoryName = payload.categoryName.trim().slice(0, 80);
+        if (appName.length < 2) {
+          throw new Error("App name must be at least 2 characters.");
+        }
+        if (shortDescription.length < 5) {
+          throw new Error("Short description must be at least 5 characters.");
+        }
+        if (fullDescription.length < 10) {
+          throw new Error("Full description must be at least 10 characters.");
+        }
+        if (versionName.length < 1) {
+          throw new Error("Version name is required.");
+        }
+        if (!categoryId || !categoryName) {
+          throw new Error("Please select a category.");
+        }
         const pkg = payload.packageName.trim();
         const safePkgId = pkg.toLowerCase().replace(/[^a-z0-9_-]/g, "_");
         if (!/^[a-z0-9_]{3,128}$/.test(safePkgId)) {
@@ -272,21 +296,21 @@ export const developerApi = {
           createdAt: serverTimestamp(),
         });
         batch.set(appRef, {
-          appName: payload.appName.trim().slice(0, 80),
+          appName,
           packageName: pkg.slice(0, 150),
           developerId: user.uid,
           developerName,
-          categoryId: payload.categoryId.slice(0, 128),
-          categoryName: payload.categoryName.slice(0, 80),
+          categoryId,
+          categoryName,
           appIconUrl: normalizeOptionalHttpsUrl(payload.appIconUrl),
           screenshots: (payload.screenshots || [])
             .map((u) => u.trim())
             .filter((u) => u.startsWith("https://"))
             .slice(0, 8),
-          shortDescription: payload.shortDescription.trim().slice(0, 200),
-          fullDescription: payload.fullDescription.trim().slice(0, 4000),
+          shortDescription,
+          fullDescription,
           whatsNew: (payload.whatsNew || "Initial release").trim().slice(0, 1000),
-          versionName: payload.versionName.trim().slice(0, 40),
+          versionName,
           versionCode: Math.max(1, Math.floor(Number(payload.versionCode) || 1)),
           minimumSdk: Math.min(40, Math.max(16, Math.floor(Number(payload.minimumSdk) || 24))),
           apkDownloadUrl: normalizeOptionalHttpsUrl(payload.apkDownloadUrl),

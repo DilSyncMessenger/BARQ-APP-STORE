@@ -1098,8 +1098,12 @@ export const adminApi = {
   }) =>
     call("updateSystemSettings", payload, async () => {
       const { firestore } = requireAdminContext();
+      const storeName = payload.storeName.trim().slice(0, 80);
+      if (storeName.length < 2) {
+        throw new Error("Store name must be at least 2 characters.");
+      }
       await setDoc(doc(firestore, "system_settings", "global"), {
-        storeName: payload.storeName.trim().slice(0, 80),
+        storeName,
         storeDescription: payload.storeDescription.trim().slice(0, 500),
         contactEmail: payload.contactEmail.trim().slice(0, 200),
         privacyPolicyUrl: normalizeOptionalHttpsUrl(payload.privacyPolicyUrl),
@@ -1114,7 +1118,7 @@ export const adminApi = {
         "update_system_settings",
         "system_settings",
         "global",
-        `Updated store settings for ${payload.storeName.trim()}`
+        `Updated store settings for ${storeName}`
       );
       return { success: true };
     }),
