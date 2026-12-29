@@ -297,11 +297,11 @@ jobs:
             const fs = require('fs');
             const cfg = JSON.parse(fs.readFileSync('firebase.developer.json', 'utf8'));
             cfg.hosting.site = process.env.DEVELOPER_HOSTING_SITE;
-            fs.writeFileSync('$RUNNER_TEMP/firebase.developer.deploy.json', JSON.stringify(cfg, null, 2));
+            fs.writeFileSync('.firebase.developer.deploy.json', JSON.stringify(cfg, null, 2));
           "
           if ! firebase deploy \
             --project "$FIREBASE_PROJECT_ID" \
-            --config "$RUNNER_TEMP/firebase.developer.deploy.json" \
+            --config .firebase.developer.deploy.json \
             --only hosting \
             --non-interactive; then
             if [ -f firebase-debug.log ]; then
@@ -312,4 +312,4 @@ jobs:
 
       - name: Clean up temporary files
         if: always()
-        run: rm -f "$RUNNER_TEMP/firebase-sa.json" "$RUNNER_TEMP/firebase.developer.deploy.json"
+        run: rm -f "$RUNNER_TEMP/firebase-sa.json" .firebase.developer.deploy.json
