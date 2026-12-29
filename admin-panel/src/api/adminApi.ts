@@ -642,6 +642,8 @@ export const adminApi = {
     whatsNew?: string;
     categoryId?: string;
     categoryName?: string;
+    apkDownloadUrl?: string;
+    appIconUrl?: string;
     privacyPolicyUrl?: string;
     supportEmail?: string;
     featured?: boolean;
@@ -670,6 +672,12 @@ export const adminApi = {
       }
       if (payload.categoryName !== undefined) {
         patch.categoryName = payload.categoryName.trim().slice(0, 80);
+      }
+      if (payload.apkDownloadUrl !== undefined) {
+        patch.apkDownloadUrl = normalizeOptionalHttpsUrl(payload.apkDownloadUrl);
+      }
+      if (payload.appIconUrl !== undefined) {
+        patch.appIconUrl = normalizeOptionalHttpsUrl(payload.appIconUrl);
       }
       if (payload.privacyPolicyUrl !== undefined) {
         patch.privacyPolicyUrl = normalizeOptionalHttpsUrl(

@@ -576,7 +576,14 @@ private fun SubmitAppDialog(
                     OutlinedTextField(value = versionName, onValueChange = { versionName = it }, label = { Text("Version") }, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = versionCodeStr, onValueChange = { versionCodeStr = it.filter(Char::isDigit) }, label = { Text("Code") }, modifier = Modifier.weight(1f))
                 }
-                OutlinedTextField(value = apkUrl, onValueChange = { apkUrl = it }, label = { Text("HTTPS APK Download URL") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = apkUrl,
+                    onValueChange = { apkUrl = it },
+                    label = { Text("HTTPS APK Download URL *") },
+                    placeholder = { Text("https://github.com/user/repo/releases/download/v1.0/app.apk") },
+                    supportingText = { Text("Host your .apk on GitHub Releases or any direct https:// CDN link.") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 OutlinedTextField(value = iconUrl, onValueChange = { iconUrl = it }, label = { Text("Icon HTTPS URL (Optional)") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = privacyUrl, onValueChange = { privacyUrl = it }, label = { Text("Privacy Policy URL") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = supportEmail, onValueChange = { supportEmail = it }, label = { Text("Support Email") }, modifier = Modifier.fillMaxWidth())
@@ -599,6 +606,7 @@ private fun SubmitAppDialog(
                     packageName.trim().length >= 3 &&
                     shortDesc.trim().length >= 5 &&
                     fullDesc.trim().length >= 10 &&
+                    apkUrl.trim().startsWith("https://") &&
                     rightsConfirmed,
                 onClick = {
                     val cat = categories.firstOrNull { it.docId == selectedCatId }

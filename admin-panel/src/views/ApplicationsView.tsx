@@ -77,6 +77,8 @@ export function ApplicationsView({
     fullDescription: "",
     whatsNew: "",
     categoryId: "",
+    apkDownloadUrl: "",
+    appIconUrl: "",
     privacyPolicyUrl: "",
     supportEmail: "",
     featured: false,
@@ -151,6 +153,8 @@ export function ApplicationsView({
       fullDescription: app.fullDescription,
       whatsNew: app.whatsNew || "",
       categoryId: app.categoryId,
+      apkDownloadUrl: app.apkDownloadUrl || "",
+      appIconUrl: app.appIconUrl || "",
       privacyPolicyUrl: app.privacyPolicyUrl || "",
       supportEmail: app.supportEmail || "",
       featured: app.featured,
@@ -1161,6 +1165,43 @@ export function ApplicationsView({
               }
               className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
             />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold mb-1">
+                HTTPS APK Download URL (Direct .apk link)
+              </label>
+              <input
+                type="url"
+                placeholder="https://github.com/user/repo/releases/download/v1.0/app.apk"
+                value={editForm.apkDownloadUrl}
+                onChange={(e) =>
+                  setEditForm((f) => ({
+                    ...f,
+                    apkDownloadUrl: e.target.value,
+                  }))
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">
+                App Icon URL (HTTPS)
+              </label>
+              <input
+                type="url"
+                placeholder="https://..."
+                value={editForm.appIconUrl}
+                onChange={(e) =>
+                  setEditForm((f) => ({
+                    ...f,
+                    appIconUrl: e.target.value,
+                  }))
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
