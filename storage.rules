@@ -1,0 +1,100 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedBootstrapEmail() {
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email == 'barqappofficial@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return hasVerifiedBootstrapEmail() || (
+        isSignedIn() &&
+        ('role' in request.auth.token) &&
+        (request.auth.token.role == 'super_admin' || request.auth.token.role == 'admin')
+      );
+    }
+
+    function isApprovedDeveloper(developerId) {
+      return isSignedIn() &&
+        request.auth.uid == developerId &&
+        ('role' in request.auth.token) &&
+        request.auth.token.role == 'developer';
+    }
+
+    // Default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Private APK files: NEVER publicly readable!
+    // Downloads are served exclusively via short-lived signed URLs from recordDownload Cloud Function.
+    match /apks/{developerId}/{appId}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == developerId || isAdmin());
+      allow write: if (isApprovedDeveloper(developerId) || isAdmin()) &&
+        fileName.matches('^[a-zA-Z0-9._\\-]+\\.apk$') &&
+        request.resource.size > 0 &&
+        request.resource.size < 250 * 1024 * 1024 &&
+        (request.resource.contentType == 'application/vnd.android.package-archive' ||
+         request.resource.contentType == 'application/octet-stream');
+      allow delete: if isAdmin();
+    }
+
+    // Optional AAB uploads for server-side conversion pipeline (never directly installable)
+    match /aabs/{developerId}/{appId}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == developerId || isAdmin());
+      allow write: if (isApprovedDeveloper(developerId) || isAdmin()) &&
+        fileName.matches('^[a-zA-Z0-9._\\-]+\\.aab$') &&
+        request.resource.size > 0 &&
+        request.resource.size < 250 * 1024 * 1024;
+      allow delete: if isAdmin();
+    }
+
+    // Developer app icons and screenshots
+    match /assets/{developerId}/{appId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if (isApprovedDeveloper(developerId) || isAdmin()) &&
+        request.resource.contentType.matches('image/(png|jpeg|webp)') &&
+        request.resource.size > 0 &&
+        request.resource.size < 5 * 1024 * 1024;
+      allow delete: if isSignedIn() && (request.auth.uid == developerId || isAdmin());
+    }
+
+    // User profile avatars
+    match /avatars/{userId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() &&
+        request.auth.uid == userId &&
+        request.resource.contentType.matches('image/(png|jpeg|webp)') &&
+        request.resource.size > 0 &&
+        request.resource.size < 3 * 1024 * 1024;
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // Promotional banners managed by Admin/Super Admin
+    match /banners/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() &&
+        request.resource.contentType.matches('image/(png|jpeg|webp)') &&
+        request.resource.size > 0 &&
+        request.resource.size < 5 * 1024 * 1024;
+      allow delete: if isAdmin();
+    }
+
+    // Category icons managed by Admin/Super Admin (raster only to prevent SVG XSS)
+    match /categories/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() &&
+        request.resource.contentType.matches('image/(png|jpeg|webp)') &&
+        request.resource.size > 0 &&
+        request.resource.size < 2 * 1024 * 1024;
+      allow delete: if isAdmin();
+    }
+  }
+}

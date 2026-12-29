@@ -1,0 +1,7 @@
+{
+  "projects": {
+    "default": "ai-studio-applet-webapp-60e13",
+    "development": "YOUR_DEV_FIREBASE_PROJECT_ID",
+    "production": "YOUR_PROD_FIREBASE_PROJECT_ID"
+  }
+}

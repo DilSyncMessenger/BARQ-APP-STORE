@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">برق ایپ اسٹور</string>
+    <string name="tagline">تیز اور تصدیق شدہ اینڈرائیڈ مارکیٹ پلیس</string>
+    <string name="nav_home">ہوم</string>
+    <string name="nav_categories">زمرے</string>
+    <string name="nav_downloads">ڈاؤن لوڈز</string>
+    <string name="nav_profile">پروفائل</string>
+    <string name="search_hint">ایپس، گیمز، ڈویلپرز تلاش کریں…</string>
+    <string name="sign_in_google">گوگل کے ساتھ سائن ان کریں</string>
+    <string name="sign_out">سائن آؤٹ</string>
+    <string name="developer_portal">ڈویلپر پورٹل</string>
+    <string name="admin_console">سپر ایڈمن پینل</string>
+    <string name="settings">ترتیبات</string>
+    <string name="notifications">اطلاعات</string>
+    <string name="download">ڈاؤن لوڈ کریں</string>
+    <string name="install">انسٹال کریں</string>
+    <string name="share">شیئر کریں</string>
+    <string name="report">رپورٹ کریں</string>
+    <string name="write_review">تبصرہ لکھیں</string>
+    <string name="apk_warning">تھرڈ پارٹی APK فائلیں فراہم کردہ ہونے پر SHA-256 کے ذریعے تصدیق کی جاتی ہیں۔ انسٹالیشن کی اجازت آپ خود اینڈرائیڈ کے ذریعے دیتے ہیں۔</string>
+</resources>

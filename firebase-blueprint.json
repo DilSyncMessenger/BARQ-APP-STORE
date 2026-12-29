@@ -1,0 +1,446 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered marketplace user profile with RBAC role metadata (managed by backend).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "developer", "user", "guest"] },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended"] },
+        "preferredLanguage": { "type": "string", "enum": ["en", "ur"] },
+        "notificationPrefs": { "type": "object" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "role", "accountStatus", "createdAt", "updatedAt"]
+    },
+    "Developer": {
+      "title": "Developer",
+      "description": "Developer portal account profile and approval status.",
+      "type": "object",
+      "properties": {
+        "developerId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "developerName": { "type": "string" },
+        "email": { "type": "string" },
+        "mobileNumber": { "type": "string" },
+        "country": { "type": "string" },
+        "description": { "type": "string" },
+        "website": { "type": "string" },
+        "profileImageUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "suspended"] },
+        "accountStatus": { "type": "string", "enum": ["pending", "approved", "rejected", "suspended"] },
+        "rejectionReason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["developerId", "fullName", "developerName", "email", "country", "description", "status", "createdAt", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized Super Admin and Admin role registry (bootstrap or super_admin managed).",
+      "type": "object",
+      "properties": {
+        "adminId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "level": { "type": "string", "enum": ["super_admin", "admin", "moderator"] },
+        "mfaRequired": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminId", "email", "level", "createdAt"]
+    },
+    "PackageRegistry": {
+      "title": "PackageRegistry",
+      "description": "Atomic uniqueness lock preventing duplicate Android package names across apps.",
+      "type": "object",
+      "properties": {
+        "packageName": { "type": "string" },
+        "appId": { "type": "string" },
+        "developerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["packageName", "appId", "developerId", "createdAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Dynamic app marketplace category managed by Admin/Super Admin.",
+      "type": "object",
+      "properties": {
+        "nameEn": { "type": "string" },
+        "nameUr": { "type": "string" },
+        "iconKey": { "type": "string" },
+        "bannerUrl": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nameEn", "nameUr", "iconKey", "sortOrder", "active", "createdAt", "updatedAt"]
+    },
+    "Banner": {
+      "title": "Banner",
+      "description": "Promotional homepage carousel banner.",
+      "type": "object",
+      "properties": {
+        "titleEn": { "type": "string" },
+        "titleUr": { "type": "string" },
+        "subtitleEn": { "type": "string" },
+        "subtitleUr": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "artworkKey": { "type": "string" },
+        "destinationType": { "type": "string", "enum": ["app", "category", "none"] },
+        "destinationId": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["titleEn", "titleUr", "subtitleEn", "subtitleUr", "artworkKey", "destinationType", "sortOrder", "active", "createdAt", "updatedAt"]
+    },
+    "AppListing": {
+      "title": "AppListing",
+      "description": "Android application submitted to Barq App Store.",
+      "type": "object",
+      "properties": {
+        "appName": { "type": "string" },
+        "packageName": { "type": "string" },
+        "developerId": { "type": "string" },
+        "developerName": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "categoryName": { "type": "string" },
+        "appIconUrl": { "type": "string" },
+        "screenshots": { "type": "array" },
+        "shortDescription": { "type": "string" },
+        "fullDescription": { "type": "string" },
+        "whatsNew": { "type": "string" },
+        "versionName": { "type": "string" },
+        "versionCode": { "type": "integer" },
+        "minimumSdk": { "type": "integer" },
+        "apkDownloadUrl": { "type": "string" },
+        "apkStoragePath": { "type": "string" },
+        "apkSha256": { "type": "string" },
+        "signingCertificateFingerprint": { "type": "string" },
+        "fileSize": { "type": "integer" },
+        "privacyPolicyUrl": { "type": "string" },
+        "supportEmail": { "type": "string" },
+        "permissionsList": { "type": "array" },
+        "approvalStatus": { "type": "string", "enum": ["draft", "pending", "scanning", "security_review", "approved", "published", "rejected", "suspended", "archived"] },
+        "publicationStatus": { "type": "string", "enum": ["unpublished", "published", "suspended"] },
+        "rejectionReason": { "type": "string" },
+        "changesRequested": { "type": "boolean" },
+        "latestScanId": { "type": "string" },
+        "securityScanStatus": { "type": "string", "enum": ["clean", "suspicious", "malicious", "not_yet_indexed", "provider_unconfigured", "provider_error", "failed"] },
+        "approvalDate": { "type": "string", "format": "date-time" },
+        "approvedByAdminId": { "type": "string" },
+        "approvedApkSha256": { "type": "string" },
+        "approvedVersionName": { "type": "string" },
+        "approvedVersionCode": { "type": "integer" },
+        "publishedByAdminId": { "type": "string" },
+        "featured": { "type": "boolean" },
+        "trending": { "type": "boolean" },
+        "recommended": { "type": "boolean" },
+        "rightsConfirmed": { "type": "boolean" },
+        "totalDownloads": { "type": "integer" },
+        "averageRating": { "type": "number" },
+        "reviewCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "publishedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["appName", "packageName", "developerId", "developerName", "categoryId", "categoryName", "shortDescription", "fullDescription", "versionName", "versionCode", "minimumSdk", "apkSha256", "fileSize", "approvalStatus", "publicationStatus", "featured", "trending", "recommended", "rightsConfirmed", "totalDownloads", "averageRating", "reviewCount", "createdAt", "updatedAt"]
+    },
+    "AppVersion": {
+      "title": "AppVersion",
+      "description": "Version release submission attached to an application.",
+      "type": "object",
+      "properties": {
+        "appId": { "type": "string" },
+        "developerId": { "type": "string" },
+        "packageName": { "type": "string" },
+        "versionName": { "type": "string" },
+        "versionCode": { "type": "integer" },
+        "minimumSdk": { "type": "integer" },
+        "whatsNew": { "type": "string" },
+        "apkDownloadUrl": { "type": "string" },
+        "apkStoragePath": { "type": "string" },
+        "apkSha256": { "type": "string" },
+        "signingCertificateFingerprint": { "type": "string" },
+        "fileSize": { "type": "integer" },
+        "approvalStatus": { "type": "string", "enum": ["pending", "scanning", "security_review", "approved", "published", "rejected"] },
+        "rejectionReason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["appId", "developerId", "packageName", "versionName", "versionCode", "minimumSdk", "apkSha256", "fileSize", "approvalStatus", "createdAt", "updatedAt"]
+    },
+    "AppReview": {
+      "title": "AppReview",
+      "description": "User rating and review for an app (one active review per user per app).",
+      "type": "object",
+      "properties": {
+        "appId": { "type": "string" },
+        "appName": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "hidden", "removed"] },
+        "reportedCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["appId", "appName", "userId", "userName", "rating", "comment", "status", "reportedCount", "createdAt", "updatedAt"]
+    },
+    "AppReport": {
+      "title": "AppReport",
+      "description": "Safety, policy, or review report submitted by a user.",
+      "type": "object",
+      "properties": {
+        "targetType": { "type": "string", "enum": ["app", "review"] },
+        "targetId": { "type": "string" },
+        "targetName": { "type": "string" },
+        "reporterId": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "reason": { "type": "string", "enum": ["malware", "fake_app", "copyright", "misleading", "suspicious_permissions", "broken_download", "inappropriate_review"] },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "investigating", "resolved", "dismissed"] },
+        "resolutionNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetType", "targetId", "targetName", "reporterId", "reporterName", "reason", "details", "status", "createdAt", "updatedAt"]
+    },
+    "DownloadRecord": {
+      "title": "DownloadRecord",
+      "description": "User download history item.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "appId": { "type": "string" },
+        "developerId": { "type": "string" },
+        "categoryName": { "type": "string" },
+        "appName": { "type": "string" },
+        "packageName": { "type": "string" },
+        "appIconUrl": { "type": "string" },
+        "versionName": { "type": "string" },
+        "versionCode": { "type": "integer" },
+        "fileSize": { "type": "integer" },
+        "sha256Verified": { "type": "boolean" },
+        "counted": { "type": "boolean" },
+        "bytesDownloaded": { "type": "integer" },
+        "errorMessage": { "type": "string" },
+        "status": { "type": "string", "enum": ["waiting", "started", "downloading", "paused", "completed", "failed", "cancelled", "installed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "appId", "appName", "packageName", "versionName", "versionCode", "fileSize", "sha256Verified", "status", "createdAt", "updatedAt"]
+    },
+    "Favorite": {
+      "title": "Favorite",
+      "description": "User favorited/saved app reference.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "appId": { "type": "string" },
+        "appName": { "type": "string" },
+        "categoryName": { "type": "string" },
+        "appIconUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "appId", "appName", "categoryName", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Broadcast or targeted marketplace notification.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string" },
+        "targetAudience": { "type": "string", "enum": ["all_users", "selected_users", "all_developers", "selected_developers", "custom"] },
+        "campaignId": { "type": "string" },
+        "type": { "type": "string", "enum": ["new_app", "app_update", "featured_app", "developer_approval", "developer_rejection", "app_approval", "app_rejection", "security_alert", "maintenance_alert", "developer_announcement", "approval", "rejection"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "relatedAppId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "type", "title", "body", "senderId", "createdAt"]
+    },
+    "DeviceToken": {
+      "title": "DeviceToken",
+      "description": "Private FCM device registration token stored under /users/{uid}/devices/{hash}.",
+      "type": "object",
+      "properties": {
+        "token": { "type": "string" },
+        "platform": { "type": "string" },
+        "appVersion": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["token", "updatedAt"]
+    },
+    "NotificationState": {
+      "title": "NotificationState",
+      "description": "Private per-user read state stored under /users/{uid}/notification_state/{notificationId}.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "readAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notificationId", "read", "readAt"]
+    },
+    "NotificationCampaign": {
+      "title": "NotificationCampaign",
+      "description": "Server-written campaign summary ledger for Admin notification history.",
+      "type": "object",
+      "properties": {
+        "targetAudience": { "type": "string" },
+        "recipientIds": { "type": "array" },
+        "recipientCount": { "type": "integer" },
+        "type": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "relatedAppId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderEmail": { "type": "string" },
+        "fcmMessageId": { "type": "string" },
+        "deliveredCount": { "type": "integer" },
+        "failedCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetAudience", "type", "title", "body", "senderId", "createdAt"]
+    },
+    "DeveloperRequest": {
+      "title": "DeveloperRequest",
+      "description": "Developer support or account escalation request.",
+      "type": "object",
+      "properties": {
+        "developerId": { "type": "string" },
+        "subject": { "type": "string" },
+        "message": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "reviewed", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["developerId", "subject", "message", "status", "createdAt", "updatedAt"]
+    },
+    "ApprovalHistory": {
+      "title": "ApprovalHistory",
+      "description": "Immutable status transition record for app moderation.",
+      "type": "object",
+      "properties": {
+        "appId": { "type": "string" },
+        "appName": { "type": "string" },
+        "developerId": { "type": "string" },
+        "previousStatus": { "type": "string" },
+        "newStatus": { "type": "string" },
+        "reason": { "type": "string" },
+        "actorId": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["appId", "appName", "developerId", "previousStatus", "newStatus", "actorId", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative and security audit log.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "targetCollection": { "type": "string" },
+        "targetId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "action", "targetCollection", "targetId", "summary", "createdAt"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Global marketplace configuration managed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "storeName": { "type": "string" },
+        "storeDescription": { "type": "string" },
+        "contactEmail": { "type": "string" },
+        "privacyPolicyUrl": { "type": "string" },
+        "termsUrl": { "type": "string" },
+        "maintenanceMode": { "type": "boolean" },
+        "registrationsOpen": { "type": "boolean" },
+        "downloadsEnabled": { "type": "boolean" },
+        "defaultLanguage": { "type": "string", "enum": ["en", "ur"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeName", "storeDescription", "contactEmail", "privacyPolicyUrl", "termsUrl", "maintenanceMode", "registrationsOpen", "downloadsEnabled", "defaultLanguage", "updatedAt"]
+    },
+    "SecurityScan": {
+      "title": "SecurityScan",
+      "description": "Immutable server-side APK validation, static DEX analysis, and VirusTotal malware lookup record.",
+      "type": "object",
+      "properties": {
+        "appId": { "type": "string" },
+        "developerId": { "type": "string" },
+        "apkStoragePath": { "type": "string" },
+        "validZipHeader": { "type": "boolean" },
+        "validApkStructure": { "type": "boolean" },
+        "structureErrors": { "type": "array" },
+        "fileSize": { "type": "integer" },
+        "sha256": { "type": "string" },
+        "sha256MatchedClient": { "type": ["boolean", "null"] },
+        "entryCount": { "type": "integer" },
+        "hasManifest": { "type": "boolean" },
+        "hasDex": { "type": "boolean" },
+        "hasResources": { "type": "boolean" },
+        "hasV1Signature": { "type": "boolean" },
+        "hasV2V3SignatureBlock": { "type": "boolean" },
+        "signingCertFingerprint": { "type": "string" },
+        "dexFileCount": { "type": "integer" },
+        "detectedPermissions": { "type": "array" },
+        "suspiciousPermissions": { "type": "array" },
+        "dangerousApis": { "type": "array" },
+        "malwareScanStatus": { "type": "string", "enum": ["clean", "suspicious", "malicious", "not_yet_indexed", "provider_unconfigured", "provider_error"] },
+        "malwareProvider": { "type": "string" },
+        "malwareMaliciousCount": { "type": "integer" },
+        "malwareSuspiciousCount": { "type": "integer" },
+        "malwareMessage": { "type": "string" },
+        "riskLevel": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+        "passedRequiredChecks": { "type": "boolean" },
+        "scannedBy": { "type": "string" },
+        "scannedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["appId", "developerId", "apkStoragePath", "validZipHeader", "validApkStructure", "fileSize", "sha256", "malwareScanStatus", "riskLevel", "passedRequiredChecks", "scannedBy", "scannedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": "User", "description": "User profiles and RBAC metadata." },
+    "/developers/{developerId}": { "schema": "Developer", "description": "Registered developer profiles." },
+    "/admin_users/{adminId}": { "schema": "AdminUser", "description": "Super Admin and Admin role registry." },
+    "/package_registry/{packageId}": { "schema": "PackageRegistry", "description": "Duplicate packageName uniqueness locks." },
+    "/categories/{categoryId}": { "schema": "Category", "description": "Dynamic app categories." },
+    "/banners/{bannerId}": { "schema": "Banner", "description": "Promotional store banners." },
+    "/apps/{appId}": { "schema": "AppListing", "description": "Submitted and published Android apps." },
+    "/app_versions/{versionId}": { "schema": "AppVersion", "description": "Submitted APK version updates." },
+    "/app_reviews/{reviewId}": { "schema": "AppReview", "description": "User app ratings and reviews." },
+    "/app_reports/{reportId}": { "schema": "AppReport", "description": "Abuse, malware, and review reports." },
+    "/downloads/{downloadId}": { "schema": "DownloadRecord", "description": "Download history records." },
+    "/favorites/{favoriteId}": { "schema": "Favorite", "description": "User saved/favorited apps." },
+    "/notifications/{notificationId}": { "schema": "Notification", "description": "Announcements and alerts." },
+    "/users/{userId}/devices/{deviceId}": { "schema": "DeviceToken", "description": "Private FCM registration tokens." },
+    "/users/{userId}/notification_state/{notificationId}": { "schema": "NotificationState", "description": "Private per-user notification read states." },
+    "/notification_campaigns/{campaignId}": { "schema": "NotificationCampaign", "description": "Server-written Admin broadcast campaign history." },
+    "/analytics_daily/{dateKey}": { "schema": "Object", "description": "Server-aggregated store daily analytics (read-only for admins)." },
+    "/developer_requests/{requestId}": { "schema": "DeveloperRequest", "description": "Developer support requests." },
+    "/approval_history/{historyId}": { "schema": "ApprovalHistory", "description": "App approval transition history." },
+    "/audit_logs/{logId}": { "schema": "AuditLog", "description": "Immutable admin audit ledger." },
+    "/security_scans/{scanId}": { "schema": "SecurityScan", "description": "Immutable server-side APK validation and malware scan reports." },
+    "/system_settings/{settingId}": { "schema": "SystemSettings", "description": "Global marketplace settings." }
+  }
+}
