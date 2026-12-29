@@ -69,6 +69,7 @@ import com.example.ui.components.BarqBrandBadge
 import com.example.ui.theme.Emerald100
 import com.example.ui.theme.Emerald600
 import com.example.ui.theme.Emerald900
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
@@ -88,10 +89,11 @@ fun AuthOnboardingScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showTour by remember(onboardingCompleted) { mutableStateOf(!onboardingCompleted) }
+    var autoSignInJob by remember { mutableStateOf<Job?>(null) }
 
     // Silent auto sign-in attempt on startup
     LaunchedEffect(Unit) {
-        attemptAutoSignIn(
+        autoSignInJob = attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
             onAuthSuccess = onAuthSuccess,
@@ -334,9 +336,9 @@ fun AuthOnboardingScreen(
                 ) {
                     Text(
                         text = if (languageCode == "ur") {
-                            "اس بلڈ میں Firebase کنفیگریشن موجود نہیں ہے۔ GitHub Secrets میں GOOGLE_SERVICES_JSON_B64 شامل کر کے دوبارہ APK بنائیں۔"
+                            "اس بلڈ میں Firebase کنفیگریشن موجود نہیں ہے۔ GitHub Secrets میں GOOGLE_SERVICES_JSON شامل کر کے دوبارہ APK بنائیں۔"
                         } else {
-                            "Firebase is not configured in this build. Add GOOGLE_SERVICES_JSON_B64 in GitHub Secrets (or app/google-services.json) and rebuild."
+                            "Firebase is not configured in this build. Add GOOGLE_SERVICES_JSON in GitHub Secrets (or app/google-services.json) and rebuild."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -366,6 +368,8 @@ fun AuthOnboardingScreen(
             // Primary Google Sign-In button (Credential Manager)
             Button(
                 onClick = {
+                    autoSignInJob?.cancel()
+                    autoSignInJob = null
                     errorMessage = null
                     isLoading = true
                     onGoogleSignInClicked(
