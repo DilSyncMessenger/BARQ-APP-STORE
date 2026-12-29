@@ -11,7 +11,6 @@ import {
 import {
   getDownloadURL,
   ref,
-  uploadBytes,
   uploadBytesResumable,
   type UploadTask,
 } from "firebase/storage";
@@ -318,6 +317,8 @@ export const developerApi = {
           apkSha256: payload.apkSha256.trim().toLowerCase().slice(0, 128),
           signingCertificateFingerprint: (payload.signingCertificateFingerprint || "")
             .trim()
+            .replace(/[:\s]/g, "")
+            .toLowerCase()
             .slice(0, 200),
           fileSize: Math.max(0, Math.floor(Number(payload.fileSize) || 0)),
           privacyPolicyUrl: normalizeOptionalHttpsUrl(payload.privacyPolicyUrl),
@@ -415,6 +416,8 @@ export const developerApi = {
         apkSha256: payload.apkSha256.trim().toLowerCase().slice(0, 128),
         signingCertificateFingerprint: (payload.signingCertificateFingerprint || "")
           .trim()
+          .replace(/[:\s]/g, "")
+          .toLowerCase()
           .slice(0, 200),
         fileSize: Math.max(0, Math.floor(Number(payload.fileSize) || 0)),
         approvalStatus: "pending",
@@ -431,6 +434,8 @@ export const developerApi = {
         apkSha256: payload.apkSha256.trim().toLowerCase().slice(0, 128),
         signingCertificateFingerprint: (payload.signingCertificateFingerprint || "")
           .trim()
+          .replace(/[:\s]/g, "")
+          .toLowerCase()
           .slice(0, 200),
         fileSize: Math.max(0, Math.floor(Number(payload.fileSize) || 0)),
         approvalStatus: "pending",
@@ -538,15 +543,16 @@ export function startResumableApkUpload(params: {
   return { task, storagePath, done };
 }
 
+const CLOUDINARY_CLOUD_NAME = "ddsesjnz7";
+const CLOUDINARY_UPLOAD_PRESET = "ml_default";
+const CLOUDINARY_IMAGE_UPLOAD_URL = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`;
+
 export async function uploadDeveloperImage(params: {
   uid: string;
   kind: "avatar" | "icon" | "screenshot";
   appFolderId?: string;
   file: File;
 }): Promise<string> {
-  if (!isBlazeEnabled || !storage) {
-    throw new Error("Firebase Storage is not configured.");
-  }
   if (!["image/png", "image/jpeg", "image/webp"].includes(params.file.type)) {
     throw new Error("Only PNG, JPEG, or WebP images are permitted.");
   }
@@ -556,12 +562,29 @@ export async function uploadDeveloperImage(params: {
       `Image exceeds max size (${params.kind === "avatar" ? "3" : "5"} MB).`
     );
   }
-  const safeName = `${Date.now()}_${params.file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-  const path =
+  const folderSegment =
     params.kind === "avatar"
-      ? `avatars/${params.uid}/${safeName}`
-      : `assets/${params.uid}/${params.appFolderId || "drafts"}/${safeName}`;
-  const storageRef = ref(storage, path);
-  await uploadBytes(storageRef, params.file, { contentType: params.file.type });
-  return getDownloadURL(storageRef);
+      ? `barq-app-store/avatars/${params.uid}`
+      : `barq-app-store/${params.kind}s/${params.uid}/${params.appFolderId || "drafts"}`;
+
+  const formData = new FormData();
+  formData.append("file", params.file);
+  formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
+  formData.append("folder", folderSegment);
+
+  const response = await fetch(CLOUDINARY_IMAGE_UPLOAD_URL, {
+    method: "POST",
+    body: formData,
+  });
+  const payload = (await response.json().catch(() => null)) as {
+    secure_url?: string;
+    error?: { message?: string };
+  } | null;
+
+  if (!response.ok || !payload?.secure_url?.startsWith("https://")) {
+    throw new Error(
+      payload?.error?.message || `Cloudinary upload failed (${response.status}).`
+    );
+  }
+  return payload.secure_url;
 }

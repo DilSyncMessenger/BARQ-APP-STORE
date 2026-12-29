@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ApkDownloadManager
 import com.example.data.AppSubmissionInput
+import com.example.data.CloudinaryUploader
 import com.example.data.DeveloperRepository
 import com.example.data.InspectedApkInfo
 import com.example.data.unwrapFirestoreError
@@ -24,6 +25,7 @@ import kotlinx.coroutines.launch
 class DeveloperViewModel(
     private val developerRepo: DeveloperRepository,
     private val apkManager: ApkDownloadManager,
+    private val cloudinaryUploader: CloudinaryUploader,
     private val currentUserId: String,
     val isAdmin: Boolean,
 ) : ViewModel() {
@@ -112,6 +114,46 @@ class DeveloperViewModel(
                 .onFailure { e ->
                     _message.value = e.localizedMessage ?: "Failed to inspect APK file"
                 }
+            _busy.value = false
+        }
+    }
+
+    fun uploadImage(uri: Uri, folder: String, onUploaded: (String) -> Unit) {
+        viewModelScope.launch {
+            _busy.value = true
+            cloudinaryUploader.uploadImage(uri, folder)
+                .onSuccess { secureUrl ->
+                    onUploaded(secureUrl)
+                    _message.value = "Image uploaded to Cloudinary"
+                }
+                .onFailure { e ->
+                    _message.value = e.localizedMessage ?: "Cloudinary image upload failed"
+                }
+            _busy.value = false
+        }
+    }
+
+    fun uploadImages(uris: List<Uri>, folder: String, onEachUploaded: (String) -> Unit) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _busy.value = true
+            var uploadedCount = 0
+            var lastError: String? = null
+            for (uri in uris) {
+                cloudinaryUploader.uploadImage(uri, folder)
+                    .onSuccess { secureUrl ->
+                        onEachUploaded(secureUrl)
+                        uploadedCount++
+                    }
+                    .onFailure { e ->
+                        lastError = e.localizedMessage ?: "Image upload failed"
+                    }
+            }
+            _message.value = when {
+                uploadedCount > 0 && lastError == null -> "$uploadedCount image(s) uploaded to Cloudinary"
+                uploadedCount > 0 -> "$uploadedCount uploaded; $lastError"
+                else -> lastError ?: "Cloudinary image upload failed"
+            }
             _busy.value = false
         }
     }

@@ -8,7 +8,6 @@ import { Trash2, Upload } from "lucide-react";
 import type { DeveloperProfile } from "../types";
 import {
   developerApi,
-  isStorageUnavailableError,
   uploadDeveloperImage,
 } from "../api/developerApi";
 
@@ -47,14 +46,7 @@ export function AccountSettingsView({
       setForm((f) => ({ ...f, profileImageUrl: url }));
       onToast("success", "Profile picture uploaded.");
     } catch (err) {
-      if (isStorageUnavailableError(err)) {
-        onToast(
-          "error",
-          "Firebase Storage requires Blaze plan. Enter an https:// image URL below instead."
-        );
-      } else {
-        onToast("error", err instanceof Error ? err.message : "Upload failed.");
-      }
+      onToast("error", err instanceof Error ? err.message : "Upload failed.");
     }
   };
 

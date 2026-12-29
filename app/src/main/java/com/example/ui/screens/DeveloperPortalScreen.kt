@@ -3,8 +3,10 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,7 +26,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.AlertDialog
@@ -59,10 +63,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.data.AppSubmissionInput
 import com.example.i18n.LocalBarqStrings
 import com.example.model.AppListing
@@ -365,7 +372,10 @@ fun DeveloperPortalScreen(
             defaultDeveloperName = devProfile?.developerName?.ifBlank { userName } ?: userName,
             defaultEmail = userEmail,
             isAdmin = viewModel.isAdmin,
+            busy = busy,
             onInspectApk = { uri, cb -> viewModel.inspectSelectedApk(uri, cb) },
+            onUploadImage = { uri, folder, cb -> viewModel.uploadImage(uri, folder, cb) },
+            onUploadImages = { uris, folder, cb -> viewModel.uploadImages(uris, folder, cb) },
             onDismiss = { showSubmitDialog = false },
             onSubmit = { input, autoPublish ->
                 viewModel.submitApp(input, autoPublishAsAdmin = autoPublish) {
@@ -493,7 +503,10 @@ private fun SubmitAppDialog(
     defaultDeveloperName: String,
     defaultEmail: String,
     isAdmin: Boolean,
+    busy: Boolean,
     onInspectApk: (Uri, (com.example.data.InspectedApkInfo) -> Unit) -> Unit,
+    onUploadImage: (Uri, String, (String) -> Unit) -> Unit,
+    onUploadImages: (List<Uri>, String, (String) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onSubmit: (AppSubmissionInput, Boolean) -> Unit,
 ) {
@@ -511,6 +524,7 @@ private fun SubmitAppDialog(
     var certFp by remember { mutableStateOf(existing?.signingCertificateFingerprint ?: "") }
     var fileSize by remember { mutableStateOf(existing?.fileSize ?: 0L) }
     var iconUrl by remember { mutableStateOf(existing?.appIconUrl ?: "") }
+    var screenshots by remember { mutableStateOf(existing?.screenshots ?: emptyList()) }
     var privacyUrl by remember { mutableStateOf(existing?.privacyPolicyUrl ?: "") }
     var supportEmail by remember { mutableStateOf(existing?.supportEmail?.ifBlank { defaultEmail } ?: defaultEmail) }
     var permissions by remember { mutableStateOf(existing?.permissionsList ?: emptyList()) }
@@ -532,6 +546,23 @@ private fun SubmitAppDialog(
                 if (info.signingCertificateFingerprint.isNotBlank()) {
                     certFp = info.signingCertificateFingerprint
                 }
+            }
+        }
+    }
+
+    val iconPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            onUploadImage(uri, "icons") { secureUrl ->
+                iconUrl = secureUrl
+            }
+        }
+    }
+
+    val screenshotsPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(8)) { uris ->
+        val remaining = (8 - screenshots.size).coerceAtLeast(0)
+        onUploadImages(uris.take(remaining), "screenshots") { secureUrl ->
+            if (secureUrl !in screenshots) {
+                screenshots = (screenshots + secureUrl).take(8)
             }
         }
     }
@@ -587,7 +618,85 @@ private fun SubmitAppDialog(
                     supportingText = { Text("Host your .apk on GitHub Releases or any direct https:// CDN link.") },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (busy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    AppIconAvatar(appName = appName.ifBlank { "App" }, iconUrl = iconUrl, size = 48.dp)
+                    OutlinedButton(
+                        enabled = !busy,
+                        onClick = {
+                            iconPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("upload_icon_button"),
+                    ) {
+                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Upload Icon")
+                    }
+                }
                 OutlinedTextField(value = iconUrl, onValueChange = { iconUrl = it }, label = { Text("Icon HTTPS URL (Optional)") }, modifier = Modifier.fillMaxWidth())
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Screenshots (${screenshots.size}/8)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    OutlinedButton(
+                        enabled = !busy && screenshots.size < 8,
+                        onClick = {
+                            screenshotsPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        modifier = Modifier.testTag("upload_screenshots_button"),
+                    ) {
+                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Add Photos")
+                    }
+                }
+                if (screenshots.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(screenshots, key = { it }) { url ->
+                            Box(modifier = Modifier.size(width = 76.dp, height = 112.dp)) {
+                                AsyncImage(
+                                    model = url,
+                                    contentDescription = "App screenshot",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(10.dp)),
+                                )
+                                IconButton(
+                                    onClick = { screenshots = screenshots.filterNot { it == url } },
+                                    modifier = Modifier.align(Alignment.TopEnd),
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(22.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = "Remove screenshot",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.padding(3.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(value = privacyUrl, onValueChange = { privacyUrl = it }, label = { Text("Privacy Policy URL") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = supportEmail, onValueChange = { supportEmail = it }, label = { Text("Support Email") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
@@ -611,7 +720,8 @@ private fun SubmitAppDialog(
         },
         confirmButton = {
             Button(
-                enabled = appName.trim().length >= 2 &&
+                enabled = !busy &&
+                    appName.trim().length >= 2 &&
                     packageName.trim().length >= 3 &&
                     shortDesc.trim().length >= 5 &&
                     fullDesc.trim().length >= 10 &&
@@ -628,7 +738,7 @@ private fun SubmitAppDialog(
                             categoryId = cat?.docId ?: selectedCatId,
                             categoryName = cat?.nameEn ?: "Tools",
                             appIconUrl = iconUrl,
-                            screenshots = existing?.screenshots ?: emptyList(),
+                            screenshots = screenshots,
                             shortDescription = shortDesc,
                             fullDescription = fullDesc,
                             whatsNew = whatsNew,

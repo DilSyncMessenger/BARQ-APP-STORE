@@ -14,6 +14,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Star,
+  Upload,
   UserCheck,
   XCircle,
 } from "lucide-react";
@@ -25,7 +26,7 @@ import type {
   DeveloperRecord,
   SecurityScanRecord,
 } from "../types";
-import { adminApi } from "../api/adminApi";
+import { adminApi, uploadAdminAsset } from "../api/adminApi";
 import {
   ConfirmDialogState,
   EmptyState,
@@ -87,6 +88,7 @@ export function ApplicationsView({
     recommended: false,
   });
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [uploadingIcon, setUploadingIcon] = useState(false);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1191,18 +1193,47 @@ export function ApplicationsView({
               <label className="block text-xs font-semibold mb-1">
                 App Icon URL (HTTPS)
               </label>
-              <input
-                type="url"
-                placeholder="https://..."
-                value={editForm.appIconUrl}
-                onChange={(e) =>
-                  setEditForm((f) => ({
-                    ...f,
-                    appIconUrl: e.target.value,
-                  }))
-                }
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
-              />
+              <div className="flex items-center gap-2">
+                <input
+                  type="url"
+                  placeholder="https://... or upload"
+                  value={editForm.appIconUrl}
+                  onChange={(e) =>
+                    setEditForm((f) => ({
+                      ...f,
+                      appIconUrl: e.target.value,
+                    }))
+                  }
+                  className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
+                />
+                <label className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 text-xs font-semibold shrink-0">
+                  <Upload className="w-4 h-4" />
+                  {uploadingIcon ? "..." : "Upload"}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    disabled={uploadingIcon}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      setUploadingIcon(true);
+                      try {
+                        const url = await uploadAdminAsset("icons", file);
+                        setEditForm((f) => ({ ...f, appIconUrl: url }));
+                        onToast("success", "App icon uploaded to Cloudinary.");
+                      } catch (err) {
+                        onToast(
+                          "error",
+                          err instanceof Error ? err.message : "Icon upload failed."
+                        );
+                      } finally {
+                        setUploadingIcon(false);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
             </div>
           </div>
 

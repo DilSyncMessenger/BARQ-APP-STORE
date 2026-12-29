@@ -9,8 +9,7 @@ import {
   updateDoc,
   writeBatch,
 } from "firebase/firestore";
-import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { auth, db, functions, isBlazeEnabled, storage } from "../firebase";
+import { auth, db, functions, isBlazeEnabled } from "../firebase";
 import type { AdminAnalyticsPayload } from "../types";
 
 const BOOTSTRAP_SUPER_ADMIN_EMAIL = "barqappofficial@gmail.com";
@@ -1140,24 +1139,38 @@ export const adminApi = {
     }),
 };
 
+const CLOUDINARY_CLOUD_NAME = "ddsesjnz7";
+const CLOUDINARY_UPLOAD_PRESET = "ml_default";
+const CLOUDINARY_IMAGE_UPLOAD_URL = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`;
+
 export async function uploadAdminAsset(
-  folder: "banners" | "categories",
+  folder: "banners" | "categories" | "icons",
   file: File
 ): Promise<string> {
-  if (!isBlazeEnabled || !storage) {
-    throw new Error("Firebase Storage requires Blaze plan. Paste an https:// image URL instead.");
+  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+    throw new Error("Only PNG, JPEG, or WebP images are permitted.");
   }
-  const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-  const storageRef = ref(storage, `${folder}/${safeName}`);
-  try {
-    await uploadBytes(storageRef, file, { contentType: file.type });
-    return await getDownloadURL(storageRef);
-  } catch (err) {
-    if (isStorageUnavailableError(err)) {
-      throw new Error(
-        "Firebase Storage requires Blaze plan. Paste an https:// image URL instead."
-      );
-    }
-    throw err;
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error("Image exceeds max size (5 MB).");
   }
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
+  formData.append("folder", `barq-app-store/admin/${folder}`);
+
+  const response = await fetch(CLOUDINARY_IMAGE_UPLOAD_URL, {
+    method: "POST",
+    body: formData,
+  });
+  const payload = (await response.json().catch(() => null)) as {
+    secure_url?: string;
+    error?: { message?: string };
+  } | null;
+
+  if (!response.ok || !payload?.secure_url?.startsWith("https://")) {
+    throw new Error(
+      payload?.error?.message || `Cloudinary upload failed (${response.status}).`
+    );
+  }
+  return payload.secure_url;
 }

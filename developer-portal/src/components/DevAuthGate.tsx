@@ -14,7 +14,6 @@ import { CheckCircle2, Code2, MailCheck, Upload, Zap } from "lucide-react";
 import { auth, isFirebaseConfigured } from "../firebase";
 import {
   developerApi,
-  isStorageUnavailableError,
   uploadDeveloperImage,
 } from "../api/developerApi";
 
@@ -153,15 +152,11 @@ export function DevAuthGate({
 
       let profileImageUrl = "";
       if (avatarFile) {
-        try {
-          profileImageUrl = await uploadDeveloperImage({
-            uid: cred.user.uid,
-            kind: "avatar",
-            file: avatarFile,
-          });
-        } catch (uploadErr) {
-          if (!isStorageUnavailableError(uploadErr)) throw uploadErr;
-        }
+        profileImageUrl = await uploadDeveloperImage({
+          uid: cred.user.uid,
+          kind: "avatar",
+          file: avatarFile,
+        });
       }
 
       // Persist pending registration draft locally until email is verified
@@ -519,15 +514,11 @@ export function CompleteRegistrationCard({
     try {
       let profileImageUrl = form.profileImageUrl.trim();
       if (avatarFile) {
-        try {
-          profileImageUrl = await uploadDeveloperImage({
-            uid: user.uid,
-            kind: "avatar",
-            file: avatarFile,
-          });
-        } catch (uploadErr) {
-          if (!isStorageUnavailableError(uploadErr)) throw uploadErr;
-        }
+        profileImageUrl = await uploadDeveloperImage({
+          uid: user.uid,
+          kind: "avatar",
+          file: avatarFile,
+        });
       }
       await developerApi.registerDeveloper({
         fullName: form.fullName,

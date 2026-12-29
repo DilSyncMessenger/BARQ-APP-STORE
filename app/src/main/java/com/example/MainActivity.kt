@@ -50,6 +50,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.AdminRepository
 import com.example.data.ApkDownloadManager
+import com.example.data.CloudinaryUploader
 import com.example.data.DeveloperRepository
 import com.example.data.MarketplaceRepository
 import com.example.data.PreferencesRepository
@@ -266,6 +267,7 @@ private fun AuthenticatedBarqApp(
                 DeveloperViewModel(
                     developerRepo = DeveloperRepository(db),
                     apkManager = ApkDownloadManager(app),
+                    cloudinaryUploader = CloudinaryUploader(app),
                     currentUserId = uid,
                     isAdmin = isAdmin,
                 )

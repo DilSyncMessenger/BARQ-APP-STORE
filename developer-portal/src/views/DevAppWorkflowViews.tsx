@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { UploadTask } from "firebase/storage";
 import {
   Ban,
@@ -153,16 +153,9 @@ export function UploadAppView({
         file,
       });
       setIconUrl(url);
-      onToast("success", "App icon uploaded.");
+      onToast("success", "App icon uploaded to Cloudinary.");
     } catch (err) {
-      if (isStorageUnavailableError(err)) {
-        onToast(
-          "error",
-          "Firebase Storage requires Blaze plan. Paste an https:// app icon URL below instead."
-        );
-      } else {
-        onToast("error", err instanceof Error ? err.message : "Icon upload failed.");
-      }
+      onToast("error", err instanceof Error ? err.message : "Icon upload failed.");
     }
   };
 
@@ -178,14 +171,8 @@ export function UploadAppView({
           file,
         });
         setScreenshots((prev) => [...prev, url]);
+        onToast("success", "Screenshot uploaded to Cloudinary.");
       } catch (err) {
-        if (isStorageUnavailableError(err)) {
-          onToast(
-            "error",
-            "Firebase Storage requires Blaze plan. Paste https:// screenshot URLs below instead."
-          );
-          break;
-        }
         onToast(
           "error",
           err instanceof Error ? err.message : "Screenshot upload failed."
@@ -337,7 +324,7 @@ export function UploadAppView({
                 {apkFile?.name || "APK"} ({formatBytes(apkFile?.size || 0)})
               </p>
               <p className="font-mono text-emerald-800 dark:text-emerald-300 break-all mt-0.5">
-                SHA-256: {apkSha256}
+                APK File SHA-256 Checksum (Auto): {apkSha256}
               </p>
             </div>
           </div>
@@ -465,10 +452,10 @@ export function UploadAppView({
         </div>
         <div>
           <label className="block text-xs font-semibold mb-1">
-            Signing Certificate SHA-256 Fingerprint
+            Signing Certificate Fingerprint (Optional — Keystore Cert, NOT File SHA-256)
           </label>
           <input
-            placeholder="AB:CD:EF:... (used to verify future updates)"
+            placeholder="Optional APK signing cert SHA-256 (leave blank if unsure)"
             value={form.signingCertificateFingerprint}
             onChange={(e) =>
               setForm((f) => ({
@@ -689,6 +676,19 @@ export function AppUpdatesView({
   const [progress, setProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
 
+  useEffect(() => {
+    if (!selectedAppId && updatableApps.length > 0) {
+      const target =
+        updatableApps.find((a) => a.id === initialAppId) || updatableApps[0];
+      if (target) {
+        setSelectedAppId(target.id);
+        setVersionCode(target.versionCode + 1);
+        setMinimumSdk(target.minimumSdk);
+        setSigningCert(target.signingCertificateFingerprint || "");
+      }
+    }
+  }, [initialAppId, selectedAppId, updatableApps]);
+
   if (status !== "approved") {
     return (
       <EmptyState
@@ -752,14 +752,20 @@ export function AppUpdatesView({
       );
       return;
     }
+    const normalizeHex = (val: string) => val.replace(/[:\s]/g, "").toLowerCase();
+    const existingCert = normalizeHex(selectedApp.signingCertificateFingerprint || "");
+    const nextCert = normalizeHex(signingCert);
+    const isUpgradingLegacySha1ToSha256 =
+      existingCert.length === 40 && nextCert.length === 64;
     if (
-      selectedApp.signingCertificateFingerprint &&
-      signingCert &&
-      selectedApp.signingCertificateFingerprint !== signingCert
+      existingCert &&
+      nextCert &&
+      existingCert !== nextCert &&
+      !isUpgradingLegacySha1ToSha256
     ) {
       onToast(
         "error",
-        "Signing certificate fingerprint does not match existing app."
+        "Signing certificate fingerprint does not match existing app. Leave blank to clear cert pin."
       );
       return;
     }
@@ -867,14 +873,17 @@ export function AppUpdatesView({
 
         <div>
           <label className="block text-xs font-semibold mb-1">
-            Signing Certificate Fingerprint
+            Signing Certificate Fingerprint (Optional — Keystore Cert, NOT File SHA-256)
           </label>
           <input
             value={signingCert}
             onChange={(e) => setSigningCert(e.target.value)}
-            placeholder="Must match original release certificate"
+            placeholder="Leave blank to skip/clear cert pin, or match existing app cert"
             className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
           />
+          <p className="text-[11px] text-slate-500 mt-1">
+            Note: APK File SHA-256 below is calculated automatically from your .apk file and is different from the APK signing certificate.
+          </p>
         </div>
 
         <div>
@@ -911,7 +920,7 @@ export function AppUpdatesView({
           )}
           {apkSha256 && (
             <p className="text-[11px] font-mono text-emerald-700 break-all">
-              Verified SHA-256: {apkSha256}
+              APK File SHA-256 Checksum (Auto): {apkSha256}
             </p>
           )}
           <input
