@@ -51,11 +51,11 @@ Phir yeh secrets add karein:
 
 | Variable Name | Value / Example |
 | --- | --- |
-| `FIREBASE_PROJECT_ID` | `ai-studio-applet-webapp-60e13` |
-| `FIRESTORE_DATABASE_ID` | `ai-studio-android-barqapps-478da2c6-da8d-4aea-b2a5-0d69ed8a5603` |
-| `VITE_FIREBASE_STORAGE_BUCKET` | Firebase Web App `storageBucket` |
-| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Firebase Web App `messagingSenderId` |
-| `ALLOWED_APK_BUCKET` | Default Firebase Storage bucket name |
+| `FIREBASE_PROJECT_ID` | Already defaulted: `ai-studio-applet-webapp-60e13` |
+| `FIRESTORE_DATABASE_ID` | Already defaulted: `ai-studio-android-barqapps-478da2c6-da8d-4aea-b2a5-0d69ed8a5603` |
+| `VITE_FIREBASE_STORAGE_BUCKET` | Already defaulted: `ai-studio-applet-webapp-60e13.firebasestorage.app` |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Already defaulted: `157034780311` |
+| `ALLOWED_APK_BUCKET` | Already defaulted: `ai-studio-applet-webapp-60e13.firebasestorage.app` |
 | `DEVELOPER_HOSTING_SITE` | Doosri Firebase Hosting site ID (Developer Portal auto-deploy ke liye) |
 | `ALLOWED_ORIGINS` | Comma-separated live URLs (e.g. `https://admin.example.com,https://dev.example.com`) |
 | `ENFORCE_APP_CHECK` | App Check enable karne ke baad `true` set karein |

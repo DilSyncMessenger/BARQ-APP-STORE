@@ -10,8 +10,10 @@ const projectId =
 const authDomain =
   import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || `${projectId}.firebaseapp.com`;
 const storageBucket =
-  import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || `${projectId}.appspot.com`;
-const messagingSenderId = import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "";
+  import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ||
+  "ai-studio-applet-webapp-60e13.firebasestorage.app";
+const messagingSenderId =
+  import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "157034780311";
 const appId = import.meta.env.VITE_FIREBASE_APP_ID || "";
 export const FIRESTORE_DATABASE_ID =
   import.meta.env.VITE_FIRESTORE_DATABASE_ID ||
