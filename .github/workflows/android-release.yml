@@ -59,15 +59,22 @@ jobs:
           fi
           chmod +x gradlew || true
 
-      - name: Verify or decode app/google-services.json
+      - name: Verify or restore app/google-services.json
         env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          elif [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
+            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON_B64" | sed 's/^[[:space:]]*//')"
+            case "$TRIMMED" in
+              \{*) printf '%s' "$GOOGLE_SERVICES_JSON_B64" > app/google-services.json ;;
+              *) printf '%s' "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json ;;
+            esac
           fi
           if [ ! -f app/google-services.json ]; then
-            echo "::error::app/google-services.json not found in GitHub repo and GOOGLE_SERVICES_JSON_B64 secret is empty. Push app/google-services.json to GitHub (or add GOOGLE_SERVICES_JSON_B64 secret) so Firebase works in the APK."
+            echo "::error::app/google-services.json is missing in GitHub (AI Studio push does not upload google-services.json). Add a GitHub Secret named GOOGLE_SERVICES_JSON with your google-services.json content, OR upload app/google-services.json directly on GitHub."
             exit 1
           fi
           echo "Verified app/google-services.json is present for Firebase resource generation."
@@ -128,14 +135,21 @@ jobs:
       - name: Decode upload keystore & google-services.json
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
         run: |
           printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/my-upload-key.jks"
-          if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          elif [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
+            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON_B64" | sed 's/^[[:space:]]*//')"
+            case "$TRIMMED" in
+              \{*) printf '%s' "$GOOGLE_SERVICES_JSON_B64" > app/google-services.json ;;
+              *) printf '%s' "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json ;;
+            esac
           fi
           if [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json. Add GOOGLE_SERVICES_JSON_B64 repository secret before building a signed release."
+            echo "::error::Missing app/google-services.json. Add GOOGLE_SERVICES_JSON repository secret (or upload app/google-services.json on GitHub) before building a signed release."
             exit 1
           fi
           chmod +x gradlew || true
