@@ -3,10 +3,11 @@ const {
   assertFails,
   assertSucceeds,
 } = require("@firebase/rules-unit-testing");
-const { test, before, after, beforeEach } = require("node:test");
+const { test, beforeEach, afterEach } = require("node:test");
 const fs = require("node:fs");
 
 let testEnv;
+const RULES = fs.readFileSync("./firestore.rules", "utf8");
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_user_1";
 const BOB_UID = "bob_dev_2";
@@ -20,24 +21,23 @@ const [emulatorHost, emulatorPortStr] = (
 ).split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
-before(async () => {
-  const rules = fs.readFileSync("./firestore.rules", "utf8");
+beforeEach(async () => {
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
     firestore: {
-      rules,
+      rules: RULES,
       host: emulatorHost,
       port: emulatorPort,
     },
   });
+  await testEnv.clearFirestore();
 });
 
-after(async () => {
-  if (testEnv) await testEnv.cleanup();
-});
-
-beforeEach(async () => {
-  if (testEnv) await testEnv.clearFirestore();
+afterEach(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+    testEnv = null;
+  }
 });
 
 const past = () => new Date(Date.now() - 5000);

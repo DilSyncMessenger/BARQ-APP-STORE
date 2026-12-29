@@ -58,6 +58,8 @@ jobs:
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
+          elif [ ! -f app/google-services.json ]; then
+            echo "::warning::app/google-services.json not found in repo or GOOGLE_SERVICES_JSON_B64 secret. Compiling without generated Firebase resources; add GOOGLE_SERVICES_JSON_B64 before shipping release builds."
           fi
 
       - name: Accept Android SDK licenses & verify SDK path
@@ -121,6 +123,10 @@ jobs:
           printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/my-upload-key.jks"
           if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
+          fi
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::Missing app/google-services.json. Add GOOGLE_SERVICES_JSON_B64 repository secret before building a signed release."
+            exit 1
           fi
           chmod +x gradlew || true
 
