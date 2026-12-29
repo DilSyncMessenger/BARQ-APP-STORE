@@ -45,9 +45,19 @@ jobs:
       - name: Set up Gradle (Gradle 9.3.1)
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Ensure debug keystore exists
+      - name: Restore cached debug keystore
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: barq-debug-keystore-v1
+
+      - name: Ensure debug keystore exists & print SHA-1
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
         run: |
-          if [ ! -f debug.keystore ]; then
+          if [ -n "$DEBUG_KEYSTORE_B64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_B64" | base64 -d > debug.keystore
+          elif [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               base64 -d debug.keystore.base64 > debug.keystore
             else
@@ -58,6 +68,15 @@ jobs:
             fi
           fi
           chmod +x gradlew || true
+          SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | sed -n 's/^[[:space:]]*SHA1:[[:space:]]*//p')
+          SHA256=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p')
+          echo "::notice::Debug APK SHA-1: $SHA1 | SHA-256: $SHA256"
+          {
+            echo "### Debug APK Signing Fingerprints (\`com.aistudio.barqstore.kqvmtp\`)"
+            echo "- **SHA-1:** \`$SHA1\`"
+            echo "- **SHA-256:** \`$SHA256\`"
+            echo "Add this SHA-1 in Firebase Console -> Project Settings -> Android App -> Add fingerprint for Google Sign-In."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify or restore app/google-services.json
         env:
@@ -135,6 +154,7 @@ jobs:
       - name: Decode upload keystore & google-services.json
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PW: ${{ secrets.ANDROID_STORE_PASSWORD }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
         run: |
@@ -153,6 +173,15 @@ jobs:
             exit 1
           fi
           chmod +x gradlew || true
+          REL_SHA1=$(keytool -list -v -keystore "$RUNNER_TEMP/my-upload-key.jks" -storepass "$STORE_PW" -alias upload 2>/dev/null | sed -n 's/^[[:space:]]*SHA1:[[:space:]]*//p' || true)
+          REL_SHA256=$(keytool -list -v -keystore "$RUNNER_TEMP/my-upload-key.jks" -storepass "$STORE_PW" -alias upload 2>/dev/null | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' || true)
+          if [ -n "$REL_SHA1" ]; then
+            {
+              echo "### Release APK Signing Fingerprints (\`com.aistudio.barqstore.kqvmtp\`)"
+              echo "- **SHA-1:** \`$REL_SHA1\`"
+              echo "- **SHA-256:** \`$REL_SHA256\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Accept Android SDK licenses & verify SDK path
         run: |
