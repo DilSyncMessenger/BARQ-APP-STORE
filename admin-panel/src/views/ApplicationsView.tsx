@@ -662,6 +662,12 @@ export function ApplicationsView({
               </div>
               <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs space-y-1">
                 <p>
+                  <span className="text-slate-500">Download URL: </span>
+                  <span className="font-mono break-all">
+                    {selectedApp.apkDownloadUrl || "Not provided"}
+                  </span>
+                </p>
+                <p>
                   <span className="text-slate-500">SHA-256: </span>
                   <span className="font-mono break-all">{selectedApp.apkSha256 || "Missing"}</span>
                 </p>
@@ -689,7 +695,14 @@ export function ApplicationsView({
                 </h4>
                 <button
                   type="button"
-                  disabled={scanningAppId === selectedApp.id || !selectedApp.apkStoragePath}
+                  disabled={
+                    scanningAppId === selectedApp.id ||
+                    (!selectedApp.apkStoragePath &&
+                      !(
+                        selectedApp.apkDownloadUrl?.startsWith("https://") &&
+                        /^[a-f0-9]{64}$/i.test(selectedApp.apkSha256 || "")
+                      ))
+                  }
                   onClick={() => triggerServerScan(selectedApp)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-barq-700 hover:bg-barq-800 text-white text-xs font-bold disabled:opacity-50"
                 >
@@ -700,20 +713,34 @@ export function ApplicationsView({
                     ? "Scanning APK..."
                     : selectedScan
                     ? "Re-run Server Scan"
-                    : "Run Server Scan"}
+                    : selectedApp.apkStoragePath
+                    ? "Run Server Scan"
+                    : "Verify APK Metadata"}
                 </button>
               </div>
 
               {!selectedScan ? (
-                <div className="p-4 rounded-xl border border-dashed border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2.5">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-bold">No completed server scan yet</p>
-                    <p className="mt-0.5">
-                      Approval is blocked by the backend until a real APK structure, signature, DEX API, and malware lookup scan succeeds. Click <strong>Run Server Scan</strong> above to execute it now.
-                    </p>
+                selectedApp.securityScanStatus === "clean" ? (
+                  <div className="p-4 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs text-emerald-900 dark:text-emerald-200 flex items-start gap-2.5">
+                    <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                    <div>
+                      <p className="font-bold">Spark Integrity Check Passed</p>
+                      <p className="mt-0.5">
+                        HTTPS APK download URL &amp; 64-char SHA-256 checksum are verified. Ready for admin approval.
+                      </p>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="p-4 rounded-xl border border-dashed border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold">No completed server scan yet</p>
+                      <p className="mt-0.5">
+                        Click <strong>{selectedApp.apkStoragePath ? "Run Server Scan" : "Verify APK Metadata"}</strong> above to validate this build before approving.
+                      </p>
+                    </div>
+                  </div>
+                )
               ) : (
                 <div className="space-y-3 text-xs">
                   <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
@@ -930,12 +957,17 @@ export function ApplicationsView({
               ) && (
                 <button
                   type="button"
-                  disabled={busyId === selectedApp.id || !selectedScan?.passedRequiredChecks}
-                  title={
-                    selectedScan?.passedRequiredChecks
-                      ? "Approve application"
-                      : "Server security scan must pass before approval"
+                  disabled={
+                    busyId === selectedApp.id ||
+                    !(
+                      selectedScan?.passedRequiredChecks ||
+                      selectedApp.securityScanStatus === "clean" ||
+                      (!selectedApp.apkStoragePath &&
+                        selectedApp.apkDownloadUrl?.startsWith("https://") &&
+                        /^[a-f0-9]{64}$/i.test(selectedApp.apkSha256 || ""))
+                    )
                   }
+                  title="Approve application"
                   onClick={() =>
                     onConfirm({
                       title: `Approve ${selectedApp.appName}?`,

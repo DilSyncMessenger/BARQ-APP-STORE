@@ -6,7 +6,11 @@ import {
 } from "firebase/auth";
 import { Trash2, Upload } from "lucide-react";
 import type { DeveloperProfile } from "../types";
-import { developerApi, uploadDeveloperImage } from "../api/developerApi";
+import {
+  developerApi,
+  isStorageUnavailableError,
+  uploadDeveloperImage,
+} from "../api/developerApi";
 
 export function AccountSettingsView({
   user,
@@ -43,7 +47,14 @@ export function AccountSettingsView({
       setForm((f) => ({ ...f, profileImageUrl: url }));
       onToast("success", "Profile picture uploaded.");
     } catch (err) {
-      onToast("error", err instanceof Error ? err.message : "Upload failed.");
+      if (isStorageUnavailableError(err)) {
+        onToast(
+          "error",
+          "Firebase Storage requires Blaze plan. Enter an https:// image URL below instead."
+        );
+      } else {
+        onToast("error", err instanceof Error ? err.message : "Upload failed.");
+      }
     }
   };
 
@@ -126,7 +137,7 @@ export function AccountSettingsView({
               (form.developerName || "D").slice(0, 1).toUpperCase()
             )}
           </div>
-          <label className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5">
+          <label className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 shrink-0">
             <Upload className="w-4 h-4" /> Change Picture
             <input
               type="file"
@@ -135,6 +146,20 @@ export function AccountSettingsView({
               onChange={handleAvatarUpload}
             />
           </label>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold mb-1">
+            Profile Image URL (HTTPS)
+          </label>
+          <input
+            value={form.profileImageUrl}
+            onChange={(e) =>
+              setForm((f) => ({ ...f, profileImageUrl: e.target.value }))
+            }
+            placeholder="https://example.com/studio-logo.png"
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+          />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

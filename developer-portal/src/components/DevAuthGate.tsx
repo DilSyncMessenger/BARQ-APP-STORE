@@ -12,7 +12,11 @@ import {
 } from "firebase/auth";
 import { CheckCircle2, Code2, MailCheck, Upload, Zap } from "lucide-react";
 import { auth, isFirebaseConfigured } from "../firebase";
-import { developerApi, uploadDeveloperImage } from "../api/developerApi";
+import {
+  developerApi,
+  isStorageUnavailableError,
+  uploadDeveloperImage,
+} from "../api/developerApi";
 
 export function DevAuthGate({
   unverifiedUser,
@@ -149,11 +153,15 @@ export function DevAuthGate({
 
       let profileImageUrl = "";
       if (avatarFile) {
-        profileImageUrl = await uploadDeveloperImage({
-          uid: cred.user.uid,
-          kind: "avatar",
-          file: avatarFile,
-        });
+        try {
+          profileImageUrl = await uploadDeveloperImage({
+            uid: cred.user.uid,
+            kind: "avatar",
+            file: avatarFile,
+          });
+        } catch (uploadErr) {
+          if (!isStorageUnavailableError(uploadErr)) throw uploadErr;
+        }
       }
 
       // Persist pending registration draft locally until email is verified
@@ -498,6 +506,7 @@ export function CompleteRegistrationCard({
     country: "Pakistan",
     description: "",
     website: "",
+    profileImageUrl: user.photoURL || "",
   });
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -508,13 +517,17 @@ export function CompleteRegistrationCard({
     setError("");
     setBusy(true);
     try {
-      let profileImageUrl = user.photoURL || "";
+      let profileImageUrl = form.profileImageUrl.trim() || user.photoURL || "";
       if (avatarFile) {
-        profileImageUrl = await uploadDeveloperImage({
-          uid: user.uid,
-          kind: "avatar",
-          file: avatarFile,
-        });
+        try {
+          profileImageUrl = await uploadDeveloperImage({
+            uid: user.uid,
+            kind: "avatar",
+            file: avatarFile,
+          });
+        } catch (uploadErr) {
+          if (!isStorageUnavailableError(uploadErr)) throw uploadErr;
+        }
       }
       await developerApi.registerDeveloper({
         fullName: form.fullName,
@@ -612,20 +625,30 @@ export function CompleteRegistrationCard({
           </div>
           <div>
             <label className="block text-xs font-semibold mb-1">
-              Profile Picture
+              Profile Picture (Optional)
             </label>
-            <label className="w-full px-3 py-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 flex items-center gap-2 cursor-pointer text-xs">
-              <Upload className="w-4 h-4" />
-              <span className="truncate">
-                {avatarFile ? avatarFile.name : "Upload PNG / JPG"}
-              </span>
+            <div className="space-y-2">
+              <label className="w-full px-3 py-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 flex items-center gap-2 cursor-pointer text-xs">
+                <Upload className="w-4 h-4" />
+                <span className="truncate">
+                  {avatarFile ? avatarFile.name : "Upload PNG / JPG (Blaze)"}
+                </span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => setAvatarFile(e.target.files?.[0] || null)}
+                />
+              </label>
               <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) => setAvatarFile(e.target.files?.[0] || null)}
+                placeholder="Or HTTPS avatar URL (Spark compatible)"
+                value={form.profileImageUrl}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, profileImageUrl: e.target.value }))
+                }
+                className="w-full px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
               />
-            </label>
+            </div>
           </div>
         </div>
         <div>

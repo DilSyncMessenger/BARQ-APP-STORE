@@ -19,6 +19,7 @@ import type {
 import {
   computeSha256Hex,
   developerApi,
+  isStorageUnavailableError,
   startResumableApkUpload,
   uploadDeveloperImage,
   validateApkFile,
@@ -62,6 +63,7 @@ export function UploadAppView({
 
   const [iconUrl, setIconUrl] = useState("");
   const [screenshots, setScreenshots] = useState<string[]>([]);
+  const [screenshotUrlInput, setScreenshotUrlInput] = useState("");
   const [apkFile, setApkFile] = useState<File | null>(null);
   const [apkSha256, setApkSha256] = useState("");
   const [apkStoragePath, setApkStoragePath] = useState("");
@@ -113,10 +115,17 @@ export function UploadAppView({
       setApkDownloadUrl(url);
       onToast("success", "APK uploaded & SHA-256 verified.");
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "APK upload cancelled or failed.";
-      setApkError(msg);
-      setApkFile(null);
+      if (isStorageUnavailableError(err)) {
+        setApkStoragePath("");
+        setApkError(
+          "Firebase Storage is unavailable on Spark plan — APK SHA-256 is computed below! Host your .apk on GitHub Releases or any HTTPS CDN and paste its https:// link below."
+        );
+      } else {
+        const msg =
+          err instanceof Error ? err.message : "APK upload cancelled or failed.";
+        setApkError(msg);
+        setApkFile(null);
+      }
       setUploadPct(0);
     } finally {
       setUploadingApk(false);
@@ -146,7 +155,14 @@ export function UploadAppView({
       setIconUrl(url);
       onToast("success", "App icon uploaded.");
     } catch (err) {
-      onToast("error", err instanceof Error ? err.message : "Icon upload failed.");
+      if (isStorageUnavailableError(err)) {
+        onToast(
+          "error",
+          "Firebase Storage requires Blaze plan. Paste an https:// app icon URL below instead."
+        );
+      } else {
+        onToast("error", err instanceof Error ? err.message : "Icon upload failed.");
+      }
     }
   };
 
@@ -163,6 +179,13 @@ export function UploadAppView({
         });
         setScreenshots((prev) => [...prev, url]);
       } catch (err) {
+        if (isStorageUnavailableError(err)) {
+          onToast(
+            "error",
+            "Firebase Storage requires Blaze plan. Paste https:// screenshot URLs below instead."
+          );
+          break;
+        }
         onToast(
           "error",
           err instanceof Error ? err.message : "Screenshot upload failed."
@@ -171,10 +194,17 @@ export function UploadAppView({
     }
   };
 
+  const hasValidHttpsApk =
+    apkDownloadUrl.trim().startsWith("https://") &&
+    /^[a-f0-9]{64}$/i.test(apkSha256.trim());
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!apkStoragePath || !apkSha256 || !apkFile) {
-      onToast("error", "Please upload and verify a valid APK file first.");
+    if (!apkStoragePath && !hasValidHttpsApk) {
+      onToast(
+        "error",
+        "Upload an APK (Blaze) OR provide a valid https:// APK download URL and 64-char SHA-256 checksum."
+      );
       return;
     }
     const cat = categories.find((c) => c.id === form.categoryId);
@@ -193,11 +223,11 @@ export function UploadAppView({
         versionName: form.versionName,
         versionCode: Number(form.versionCode),
         minimumSdk: Number(form.minimumSdk),
-        apkDownloadUrl,
+        apkDownloadUrl: apkDownloadUrl.trim(),
         apkStoragePath,
-        apkSha256,
+        apkSha256: apkSha256.trim().toLowerCase(),
         signingCertificateFingerprint: form.signingCertificateFingerprint,
-        fileSize: apkFile.size,
+        fileSize: apkFile?.size || 0,
         privacyPolicyUrl: form.privacyPolicyUrl,
         supportEmail: form.supportEmail,
         rightsConfirmed: form.rightsConfirmed,
@@ -298,12 +328,13 @@ export function UploadAppView({
           </p>
         )}
 
-        {apkStoragePath && apkFile && (
+        {(apkStoragePath || (apkFile && apkSha256)) && (
           <div className="p-3 rounded-xl bg-emerald-100/70 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 flex items-start gap-2.5">
             <CheckCircle2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
             <div className="text-xs min-w-0">
               <p className="font-bold text-emerald-900 dark:text-emerald-200">
-                Upload complete: {apkFile.name} ({formatBytes(apkFile.size)})
+                {apkStoragePath ? "Upload complete" : "APK verified locally"}:{" "}
+                {apkFile?.name || "APK"} ({formatBytes(apkFile?.size || 0)})
               </p>
               <p className="font-mono text-emerald-800 dark:text-emerald-300 break-all mt-0.5">
                 SHA-256: {apkSha256}
@@ -311,6 +342,31 @@ export function UploadAppView({
             </div>
           </div>
         )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-barq-200/70 dark:border-barq-900">
+          <div>
+            <label className="block text-[11px] font-semibold mb-1">
+              Direct HTTPS APK URL (for Spark plan / GitHub Releases)
+            </label>
+            <input
+              placeholder="https://github.com/.../releases/download/v1.0/app.apk"
+              value={apkDownloadUrl}
+              onChange={(e) => setApkDownloadUrl(e.target.value)}
+              className="w-full px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold mb-1">
+              APK SHA-256 Checksum (auto-filled when you pick .apk)
+            </label>
+            <input
+              placeholder="64-character SHA-256 hex"
+              value={apkSha256}
+              onChange={(e) => setApkSha256(e.target.value)}
+              className="w-full px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+            />
+          </div>
+        </div>
       </div>
 
       {/* Metadata fields */}
@@ -494,7 +550,7 @@ export function UploadAppView({
                 className="w-12 h-12 rounded-xl object-cover border"
               />
             )}
-            <label className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5">
+            <label className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 shrink-0">
               <Upload className="w-4 h-4" /> Upload Icon
               <input
                 type="file"
@@ -504,6 +560,12 @@ export function UploadAppView({
               />
             </label>
           </div>
+          <input
+            placeholder="Or paste https:// app icon URL"
+            value={iconUrl}
+            onChange={(e) => setIconUrl(e.target.value)}
+            className="w-full px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+          />
         </div>
         <div className="space-y-2">
           <label className="block text-xs font-semibold">
@@ -519,6 +581,28 @@ export function UploadAppView({
               onChange={handleScreenshotUpload}
             />
           </label>
+          <div className="flex gap-2">
+            <input
+              placeholder="Or paste https:// screenshot URL"
+              value={screenshotUrlInput}
+              onChange={(e) => setScreenshotUrlInput(e.target.value)}
+              className="flex-1 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+            />
+            <button
+              type="button"
+              disabled={screenshots.length >= 8 || !screenshotUrlInput.trim().startsWith("https://")}
+              onClick={() => {
+                const clean = screenshotUrlInput.trim();
+                if (clean.startsWith("https://") && !screenshots.includes(clean)) {
+                  setScreenshots((prev) => [...prev, clean].slice(0, 8));
+                  setScreenshotUrlInput("");
+                }
+              }}
+              className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold disabled:opacity-50"
+            >
+              Add URL
+            </button>
+          </div>
           {screenshots.length > 0 && (
             <div className="flex flex-wrap gap-2 pt-1">
               {screenshots.map((url, idx) => (
@@ -558,7 +642,7 @@ export function UploadAppView({
 
       <div className="flex justify-end">
         <button
-          disabled={submitting || uploadingApk || !apkStoragePath}
+          disabled={submitting || uploadingApk || (!apkStoragePath && !hasValidHttpsApk)}
           type="submit"
           className="px-6 py-2.5 rounded-xl bg-barq-700 hover:bg-barq-800 text-white font-bold disabled:opacity-50"
         >
@@ -644,7 +728,15 @@ export function AppUpdatesView({
       setApkDownloadUrl(url);
       onToast("success", "Update APK uploaded & verified.");
     } catch (err) {
-      onToast("error", err instanceof Error ? err.message : "Upload failed.");
+      if (isStorageUnavailableError(err)) {
+        setApkStoragePath("");
+        onToast(
+          "error",
+          "Storage unavailable on Spark plan — SHA-256 computed! Paste your https:// APK link below."
+        );
+      } else {
+        onToast("error", err instanceof Error ? err.message : "Upload failed.");
+      }
     } finally {
       setUploading(false);
     }
@@ -822,11 +914,24 @@ export function AppUpdatesView({
               Verified SHA-256: {apkSha256}
             </p>
           )}
+          <input
+            placeholder="Direct HTTPS APK URL (for Spark plan / GitHub Releases)"
+            value={apkDownloadUrl}
+            onChange={(e) => setApkDownloadUrl(e.target.value)}
+            className="w-full px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+          />
         </div>
 
         <button
           type="submit"
-          disabled={!apkStoragePath || uploading}
+          disabled={
+            uploading ||
+            (!apkStoragePath &&
+              !(
+                apkDownloadUrl.trim().startsWith("https://") &&
+                /^[a-f0-9]{64}$/i.test(apkSha256.trim())
+              ))
+          }
           className="w-full py-2.5 rounded-xl bg-barq-700 hover:bg-barq-800 text-white font-bold disabled:opacity-50"
         >
           Submit Update for Approval
