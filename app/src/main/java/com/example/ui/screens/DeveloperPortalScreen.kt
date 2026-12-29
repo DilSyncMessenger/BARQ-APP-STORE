@@ -529,6 +529,9 @@ private fun SubmitAppDialog(
                 fileSize = info.fileSize
                 sha256 = info.sha256
                 permissions = info.permissions
+                if (info.signingCertificateFingerprint.isNotBlank()) {
+                    certFp = info.signingCertificateFingerprint
+                }
             }
         }
     }
@@ -587,7 +590,13 @@ private fun SubmitAppDialog(
                 OutlinedTextField(value = iconUrl, onValueChange = { iconUrl = it }, label = { Text("Icon HTTPS URL (Optional)") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = privacyUrl, onValueChange = { privacyUrl = it }, label = { Text("Privacy Policy URL") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = supportEmail, onValueChange = { supportEmail = it }, label = { Text("Support Email") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = certFp, onValueChange = { certFp = it }, label = { Text("Signing Certificate Fingerprint") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = certFp,
+                    onValueChange = { certFp = it },
+                    label = { Text("Signing Certificate SHA-256 (Optional)") },
+                    supportingText = { Text("Auto-filled from APK; leave blank if unsure.") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = rightsConfirmed, onCheckedChange = { rightsConfirmed = it })
                     Text(strings.rightsConfirmation, style = MaterialTheme.typography.labelSmall)

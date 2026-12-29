@@ -32,6 +32,7 @@ data class InspectedApkInfo(
     val sha256: String,
     val permissions: List<String>,
     val displayName: String,
+    val signingCertificateFingerprint: String = "",
 )
 
 data class DownloadOutcome(
@@ -373,13 +374,22 @@ class ApkDownloadManager(private val context: Context) {
 
             // 5. Signing certificate verification (server metadata + already-installed app)
             val apkCertFingerprint = extractCertSha256Fingerprint(pkgInfo)
+            val expectedNorm = ApkVerifier.normalizeHex(expectedSigningCertFingerprint)
+            val effectiveApkFingerprint = if (expectedNorm.length == 40) {
+                extractCertFingerprint(pkgInfo, "SHA-1")
+            } else {
+                apkCertFingerprint
+            }
             val installedPkgInfo = getInstalledPackageInfo(actualPackage)
-            val installedCertFingerprint = installedPkgInfo?.let { extractCertSha256Fingerprint(it) }
+            val installedCertFingerprint = installedPkgInfo?.let {
+                if (expectedNorm.length == 40) extractCertFingerprint(it, "SHA-1")
+                else extractCertSha256Fingerprint(it)
+            }
             val installedVersionCode = installedPkgInfo?.let { getVersionCode(it) }
 
             val certOk = ApkVerifier.isSigningCertCompatible(
                 expectedServerFingerprint = expectedSigningCertFingerprint,
-                apkCertFingerprint = apkCertFingerprint,
+                apkCertFingerprint = effectiveApkFingerprint,
                 installedCertFingerprint = installedCertFingerprint,
             )
             if (!certOk) {
@@ -448,7 +458,10 @@ class ApkDownloadManager(private val context: Context) {
             pkgInfo.versionCode.toLong()
         }
 
-    private fun extractCertSha256Fingerprint(pkgInfo: PackageInfo): String {
+    private fun extractCertSha256Fingerprint(pkgInfo: PackageInfo): String =
+        extractCertFingerprint(pkgInfo, "SHA-256")
+
+    private fun extractCertFingerprint(pkgInfo: PackageInfo, algorithm: String): String {
         return try {
             val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val signingInfo = pkgInfo.signingInfo ?: return ""
@@ -457,12 +470,12 @@ class ApkDownloadManager(private val context: Context) {
                 } else {
                     signingInfo.signingCertificateHistory
                 }
-                sigs?.firstOrNull()?.toByteArray() ?: return ""
+                sigs?.lastOrNull()?.toByteArray() ?: return ""
             } else {
                 @Suppress("DEPRECATION")
                 pkgInfo.signatures?.firstOrNull()?.toByteArray() ?: return ""
             }
-            MessageDigest.getInstance("SHA-256").digest(certBytes)
+            MessageDigest.getInstance(algorithm).digest(certBytes)
                 .joinToString("") { "%02x".format(it) }
         } catch (_: Exception) {
             ""
@@ -490,7 +503,12 @@ class ApkDownloadManager(private val context: Context) {
 
             val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
             val pm = appContext.packageManager
-            val flags = PackageManager.GET_PERMISSIONS
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_PERMISSIONS
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES or PackageManager.GET_PERMISSIONS
+            }
             val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.getPackageArchiveInfo(
                     tempFile.absolutePath,
@@ -517,6 +535,7 @@ class ApkDownloadManager(private val context: Context) {
             } else 24L
 
             val permissions = pkgInfo?.requestedPermissions?.take(25)?.toList() ?: emptyList()
+            val certSha256 = pkgInfo?.let { extractCertSha256Fingerprint(it) }.orEmpty()
             val result = InspectedApkInfo(
                 packageName = pkgInfo?.packageName ?: "",
                 versionName = pkgInfo?.versionName ?: "1.0.0",
@@ -526,6 +545,7 @@ class ApkDownloadManager(private val context: Context) {
                 sha256 = sha256,
                 permissions = permissions,
                 displayName = label,
+                signingCertificateFingerprint = certSha256,
             )
             tempFile.delete()
             Result.success(result)

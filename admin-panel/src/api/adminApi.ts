@@ -644,6 +644,7 @@ export const adminApi = {
     categoryName?: string;
     apkDownloadUrl?: string;
     appIconUrl?: string;
+    signingCertificateFingerprint?: string;
     privacyPolicyUrl?: string;
     supportEmail?: string;
     featured?: boolean;
@@ -678,6 +679,13 @@ export const adminApi = {
       }
       if (payload.appIconUrl !== undefined) {
         patch.appIconUrl = normalizeOptionalHttpsUrl(payload.appIconUrl);
+      }
+      if (payload.signingCertificateFingerprint !== undefined) {
+        patch.signingCertificateFingerprint = payload.signingCertificateFingerprint
+          .trim()
+          .replace(/[:\s]/g, "")
+          .toLowerCase()
+          .slice(0, 200);
       }
       if (payload.privacyPolicyUrl !== undefined) {
         patch.privacyPolicyUrl = normalizeOptionalHttpsUrl(

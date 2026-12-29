@@ -79,6 +79,7 @@ export function ApplicationsView({
     categoryId: "",
     apkDownloadUrl: "",
     appIconUrl: "",
+    signingCertificateFingerprint: "",
     privacyPolicyUrl: "",
     supportEmail: "",
     featured: false,
@@ -155,6 +156,7 @@ export function ApplicationsView({
       categoryId: app.categoryId,
       apkDownloadUrl: app.apkDownloadUrl || "",
       appIconUrl: app.appIconUrl || "",
+      signingCertificateFingerprint: app.signingCertificateFingerprint || "",
       privacyPolicyUrl: app.privacyPolicyUrl || "",
       supportEmail: app.supportEmail || "",
       featured: app.featured,
@@ -1202,6 +1204,23 @@ export function ApplicationsView({
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold mb-1">
+              Signing Certificate Fingerprint (Optional SHA-256 — leave blank to skip cert pin)
+            </label>
+            <input
+              placeholder="64-char SHA-256 cert fingerprint (or leave blank)"
+              value={editForm.signingCertificateFingerprint}
+              onChange={(e) =>
+                setEditForm((f) => ({
+                  ...f,
+                  signingCertificateFingerprint: e.target.value,
+                }))
+              }
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
