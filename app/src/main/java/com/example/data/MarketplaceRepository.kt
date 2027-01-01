@@ -9,6 +9,7 @@ import com.example.model.NotificationPreferences
 import com.example.model.StoreBanner
 import com.example.model.StoreCategory
 import com.example.model.StoreNotification
+import com.example.model.StorePageRecord
 import com.example.model.SystemSettings
 import com.example.model.UserProfile
 import java.security.MessageDigest
@@ -175,6 +176,20 @@ class MarketplaceRepository(
                 val unwrapped = error.unwrapFirestoreError()
                 handleFirestoreError(unwrapped, OperationType.LIST, "banners")
                 throw unwrapped
+            }
+
+    fun observeActivePages(): Flow<List<StorePageRecord>> =
+        db.collection("store_pages")
+            .whereEqualTo("active", true)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(StorePageRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedBy { it.sortOrder }
+            }
+            .catch { error ->
+                val unwrapped = error.unwrapFirestoreError()
+                handleFirestoreError(unwrapped, OperationType.LIST, "store_pages")
+                emit(emptyList())
             }
 
     suspend fun refreshStoreFromServer(): Result<Unit> {

@@ -59,7 +59,6 @@ import com.example.i18n.LocalBarqStrings
 import com.example.model.UserProfile
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.Emerald100
-import com.example.ui.theme.Emerald700
 import com.example.ui.theme.Emerald900
 import com.google.firebase.auth.FirebaseUser
 
@@ -133,7 +132,7 @@ fun ProfileSettingsScreen(
                             modifier = Modifier
                                 .size(60.dp)
                                 .clip(CircleShape)
-                                .background(Emerald700),
+                                .background(MaterialTheme.colorScheme.primary),
                         ) {
                             Text(
                                 text = displayName.firstOrNull()?.uppercase() ?: "B",

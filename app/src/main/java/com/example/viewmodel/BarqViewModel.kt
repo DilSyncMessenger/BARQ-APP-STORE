@@ -14,6 +14,7 @@ import com.example.model.NotificationPreferences
 import com.example.model.StoreBanner
 import com.example.model.StoreCategory
 import com.example.model.StoreNotification
+import com.example.model.StorePageRecord
 import com.example.model.SystemSettings
 import com.example.model.UiState
 import com.example.model.UserProfile
@@ -132,6 +133,14 @@ class BarqViewModel(
         .catch { err ->
             val root = err.unwrapFirestoreError()
             Log.w(TAG, "Error observing banners", root)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
+
+    val storePages: StateFlow<List<StorePageRecord>> = marketplaceRepo.observeActivePages()
+        .catch { err ->
+            val root = err.unwrapFirestoreError()
+            Log.w(TAG, "Error observing store pages", root)
             emit(emptyList())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())

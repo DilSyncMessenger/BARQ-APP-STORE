@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -60,11 +61,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -74,6 +77,7 @@ import com.example.data.AppSubmissionInput
 import com.example.i18n.LocalBarqStrings
 import com.example.model.AppListing
 import com.example.model.StoreCategory
+import com.example.model.SystemSettings
 import com.example.ui.components.AppIconAvatar
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MetricBarChart
@@ -81,17 +85,21 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.formatCount
 import com.example.ui.components.formatFileSize
 import com.example.viewmodel.DeveloperViewModel
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DeveloperPortalScreen(
     viewModel: DeveloperViewModel,
     categories: List<StoreCategory>,
+    settings: SystemSettings = SystemSettings(),
     userEmail: String,
     userName: String,
     onBack: () -> Unit,
 ) {
     val strings = LocalBarqStrings.current
+    val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
     val devProfile by viewModel.developerProfile.collectAsStateWithLifecycle()
     val myApps by viewModel.myApps.collectAsStateWithLifecycle()
     val approvalHistory by viewModel.approvalHistory.collectAsStateWithLifecycle()
@@ -115,6 +123,32 @@ fun DeveloperPortalScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
 
     val canSubmitApps = devProfile?.status == "approved" || viewModel.isAdmin
+    val feeEnabled = settings.developerFeeEnabled
+    val overrideLimit = devProfile?.freeAppLimitOverride ?: -1L
+    val effectiveFreeLimit = when {
+        overrideLimit >= 0L -> overrideLimit
+        settings.freeAppModeEnabled -> settings.defaultFreeAppLimit
+        else -> 0L
+    }
+    val isPaidOrExempt = viewModel.isAdmin ||
+        !feeEnabled ||
+        (devProfile?.feeExempt == true) ||
+        (devProfile?.paymentStatus == "verified")
+    val canCreateNewApp = isPaidOrExempt || myApps.size.toLong() < effectiveFreeLimit
+
+    val startNewAppOrGate: () -> Unit = {
+        if (canCreateNewApp) {
+            editingApp = null
+            showSubmitDialog = true
+        } else {
+            selectedTab = 0
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    "Free quota used (${myApps.size}/$effectiveFreeLimit). Pay ${settings.developerFeeCurrency} ${settings.developerFeeAmount.toLong()} and submit proof on Dashboard."
+                )
+            }
+        }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -138,10 +172,7 @@ fun DeveloperPortalScreen(
         floatingActionButton = {
             if (canSubmitApps) {
                 FloatingActionButton(
-                    onClick = {
-                        editingApp = null
-                        showSubmitDialog = true
-                    },
+                    onClick = startNewAppOrGate,
                     modifier = Modifier.testTag("dev_submit_app_fab"),
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = strings.submitNewApp)
@@ -168,9 +199,12 @@ fun DeveloperPortalScreen(
                     defaultCountry = devProfile?.country ?: "",
                     defaultDesc = devProfile?.description ?: "",
                     defaultWebsite = devProfile?.website ?: "",
+                    paymentCodeUsed = devProfile?.paymentCodeUsed ?: "",
+                    paymentStatus = devProfile?.paymentStatus ?: "",
+                    settings = settings,
                     busy = busy,
-                    onSubmit = { full, dev, email, mobile, country, desc, web ->
-                        viewModel.registerDeveloper(full, dev, email, mobile, country, desc, web)
+                    onSubmit = { full, dev, email, mobile, country, desc, web, code ->
+                        viewModel.registerDeveloper(full, dev, email, mobile, country, desc, web, code)
                     },
                 )
             } else {
@@ -238,11 +272,38 @@ fun DeveloperPortalScreen(
                                 }
                             }
                             item {
+                                if (devProfile != null) {
+                                    DeveloperPaymentQuotaCard(
+                                        devProfile = devProfile!!,
+                                        settings = settings,
+                                        appsCount = myApps.size,
+                                        effectiveFreeLimit = effectiveFreeLimit,
+                                        isPaidOrExempt = isPaidOrExempt,
+                                        busy = busy,
+                                        onUploadReceipt = { uri, cb ->
+                                            viewModel.uploadImage(uri, "payments", cb)
+                                        },
+                                        onOpenUrl = { url ->
+                                            if (url.startsWith("https://")) uriHandler.openUri(url)
+                                        },
+                                        onSubmitProof = { method, ref, proofUrl ->
+                                            viewModel.submitPaymentProof(
+                                                method = method,
+                                                reference = ref,
+                                                proofUrl = proofUrl,
+                                                amount = settings.developerFeeAmount,
+                                                currency = settings.developerFeeCurrency,
+                                            )
+                                        },
+                                        onRedeemCode = { code ->
+                                            viewModel.redeemPaymentCode(code)
+                                        },
+                                    )
+                                }
+                            }
+                            item {
                                 Button(
-                                    onClick = {
-                                        editingApp = null
-                                        showSubmitDialog = true
-                                    },
+                                    onClick = startNewAppOrGate,
                                     modifier = Modifier.fillMaxWidth().height(50.dp),
                                 ) {
                                     Icon(Icons.Rounded.Add, contentDescription = null)
@@ -259,7 +320,7 @@ fun DeveloperPortalScreen(
                                         title = "No applications submitted yet",
                                         subtitle = "Tap Submit New Application to upload metadata and inspect an APK file.",
                                         actionLabel = strings.submitNewApp,
-                                        onAction = { editingApp = null; showSubmitDialog = true },
+                                        onAction = startNewAppOrGate,
                                     )
                                 }
                             } else {
@@ -437,8 +498,11 @@ private fun DeveloperRegistrationView(
     defaultCountry: String,
     defaultDesc: String,
     defaultWebsite: String,
+    paymentCodeUsed: String = "",
+    paymentStatus: String = "",
+    settings: SystemSettings,
     busy: Boolean,
-    onSubmit: (String, String, String, String, String, String, String) -> Unit,
+    onSubmit: (String, String, String, String, String, String, String, String) -> Unit,
 ) {
     var fullName by remember(defaultFullName) { mutableStateOf(defaultFullName) }
     var devName by remember(defaultDevName) { mutableStateOf(defaultDevName) }
@@ -447,6 +511,7 @@ private fun DeveloperRegistrationView(
     var country by remember(defaultCountry) { mutableStateOf(defaultCountry) }
     var description by remember(defaultDesc) { mutableStateOf(defaultDesc) }
     var website by remember(defaultWebsite) { mutableStateOf(defaultWebsite) }
+    var paymentCode by remember { mutableStateOf("") }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -478,6 +543,35 @@ private fun DeveloperRegistrationView(
                 }
             }
         }
+        if (settings.developerFeeEnabled && settings.developerFeeAmount > 0.0) {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f)),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Developer Fee: ${settings.developerFeeCurrency} ${settings.developerFeeAmount.toLong()}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (settings.freeAppModeEnabled && settings.defaultFreeAppLimit > 0L) {
+                        Text(
+                            text = "Free Quota: Publish up to ${settings.defaultFreeAppLimit} free app(s) before payment is required.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (settings.developerFeeAccountTitle.isNotBlank() || settings.developerFeeAccountNumber.isNotBlank()) {
+                        Text(
+                            text = "${settings.developerFeeAccountTitle} • ${settings.developerFeeAccountNumber}",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    if (settings.developerFeeInstructions.isNotBlank()) {
+                        Text(text = settings.developerFeeInstructions, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
         Text("Developer Registration", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         OutlinedTextField(value = fullName, onValueChange = { fullName = it }, label = { Text("Full Name *") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = devName, onValueChange = { devName = it }, label = { Text("Developer / Studio Name *") }, modifier = Modifier.fillMaxWidth())
@@ -486,12 +580,258 @@ private fun DeveloperRegistrationView(
         OutlinedTextField(value = country, onValueChange = { country = it }, label = { Text("Country *") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Developer Description *") }, minLines = 3, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = website, onValueChange = { website = it }, label = { Text("Website (Optional)") }, modifier = Modifier.fillMaxWidth())
+        if (paymentCodeUsed.isNotBlank() && paymentStatus == "verified") {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(12.dp),
+                ) {
+                    Icon(Icons.Rounded.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Verified via payment code: $paymentCodeUsed",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        } else {
+            OutlinedTextField(
+                value = paymentCode,
+                onValueChange = { paymentCode = it.uppercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' }.take(32) },
+                label = { Text("Payment Code (Optional — from Super Admin)") },
+                placeholder = { Text("BARQ-XXXX-XXXX-XXXX") },
+                leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
+                supportingText = { Text("Enter the unique code given by Super Admin to verify payment during registration.") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dev_reg_payment_code_input"),
+            )
+        }
         Button(
             enabled = !busy && fullName.length >= 2 && devName.length >= 2 && country.length >= 2 && description.length >= 5,
-            onClick = { onSubmit(fullName, devName, email, mobile, country, description, website) },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+            onClick = { onSubmit(fullName, devName, email, mobile, country, description, website, paymentCode) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("dev_reg_submit_button"),
         ) {
             Text(if (existingStatus == null) "Submit Registration" else "Update Details")
+        }
+    }
+}
+
+@Composable
+private fun DeveloperPaymentQuotaCard(
+    devProfile: com.example.model.DeveloperProfile,
+    settings: SystemSettings,
+    appsCount: Int,
+    effectiveFreeLimit: Long,
+    isPaidOrExempt: Boolean,
+    busy: Boolean,
+    onUploadReceipt: (Uri, (String) -> Unit) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onSubmitProof: (String, String, String) -> Unit,
+    onRedeemCode: (String) -> Unit,
+) {
+    var method by remember(devProfile.paymentMethod) {
+        mutableStateOf(devProfile.paymentMethod.ifBlank { "jazzcash" })
+    }
+    var reference by remember(devProfile.paymentReference) {
+        mutableStateOf(devProfile.paymentReference)
+    }
+    var proofUrl by remember(devProfile.paymentProofUrl) {
+        mutableStateOf(devProfile.paymentProofUrl)
+    }
+    var codeInput by remember { mutableStateOf("") }
+    val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            onUploadReceipt(uri) { url -> proofUrl = url }
+        }
+    }
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Fee & Free App Quota",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                StatusPill(
+                    when {
+                        devProfile.feeExempt -> "exempt"
+                        devProfile.paymentStatus == "verified" -> "verified"
+                        devProfile.paymentStatus == "pending_verification" -> "pending"
+                        devProfile.paymentStatus == "rejected" -> "rejected"
+                        !settings.developerFeeEnabled -> "active"
+                        appsCount.toLong() < effectiveFreeLimit -> "active"
+                        else -> "unpaid"
+                    }
+                )
+            }
+            Text(
+                text = when {
+                    devProfile.feeExempt -> "Fee Exempt • Unlimited app publishing unlocked."
+                    devProfile.paymentStatus == "verified" -> "Payment verified • Unlimited app publishing unlocked."
+                    !settings.developerFeeEnabled -> "Developer registration fee is currently turned off."
+                    else -> "Fee: ${settings.developerFeeCurrency} ${settings.developerFeeAmount.toLong()} • Free quota: $appsCount/$effectiveFreeLimit used"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (devProfile.paymentCodeUsed.isNotBlank() && devProfile.paymentStatus == "verified") {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "Verified via code: ${devProfile.paymentCodeUsed}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+
+            if (!isPaidOrExempt) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Have a Payment Code?",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        OutlinedTextField(
+                            value = codeInput,
+                            onValueChange = { codeInput = it.uppercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' }.take(32) },
+                            label = { Text("Super Admin Payment Code") },
+                            placeholder = { Text("BARQ-XXXX-XXXX-XXXX") },
+                            leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("dev_payment_code_input"),
+                        )
+                        Button(
+                            enabled = !busy && codeInput.trim().length >= 8,
+                            onClick = {
+                                val submitted = codeInput.trim()
+                                codeInput = ""
+                                onRedeemCode(submitted)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("dev_apply_code_button"),
+                        ) {
+                            Text("Apply Code")
+                        }
+                    }
+                }
+                if (settings.developerFeeAccountTitle.isNotBlank() || settings.developerFeeAccountNumber.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "${settings.developerFeeAccountTitle} • ${settings.developerFeeAccountNumber}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            if (settings.developerFeeInstructions.isNotBlank()) {
+                                Text(settings.developerFeeInstructions, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                if (devProfile.paymentStatus == "rejected" && devProfile.paymentRejectionReason.isNotBlank()) {
+                    Text(
+                        text = "Rejection reason: ${devProfile.paymentRejectionReason}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf("jazzcash" to "JazzCash", "easypaisa" to "EasyPaisa", "bank_transfer" to "Bank", "card" to "Card", "other" to "Other")) { (k, label) ->
+                        FilterChip(
+                            selected = method == k,
+                            onClick = { method = k },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = reference,
+                    onValueChange = { reference = it },
+                    label = { Text("Transaction / Ref ID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    OutlinedButton(
+                        enabled = !busy,
+                        onClick = {
+                            receiptPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("upload_payment_receipt_button"),
+                    ) {
+                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (proofUrl.isBlank()) "Upload Receipt" else "Replace Receipt")
+                    }
+                    if (proofUrl.startsWith("https://")) {
+                        TextButton(onClick = { onOpenUrl(proofUrl) }) {
+                            Text("View")
+                        }
+                    }
+                }
+                Button(
+                    enabled = !busy && (reference.isNotBlank() || proofUrl.startsWith("https://")),
+                    onClick = { onSubmitProof(method, reference, proofUrl) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("submit_payment_proof_button"),
+                ) {
+                    Text(
+                        if (devProfile.paymentStatus == "pending_verification") "Update Payment Proof"
+                        else "Submit Payment Proof"
+                    )
+                }
+            }
         }
     }
 }

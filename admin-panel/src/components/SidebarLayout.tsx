@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Code2,
+  FileText,
   Flag,
   FolderKanban,
   Image as ImageIcon,
@@ -26,7 +27,7 @@ import {
   XCircle,
   Zap,
 } from "lucide-react";
-import type { NavSection } from "../types";
+import type { NavSection, SystemSettingsRecord } from "../types";
 
 interface SidebarItem {
   id: NavSection;
@@ -44,6 +45,7 @@ export function SidebarLayout({
   adminEmail,
   adminLevel,
   badges,
+  settings,
   children,
 }: {
   active: NavSection;
@@ -54,8 +56,19 @@ export function SidebarLayout({
   adminEmail: string;
   adminLevel: string;
   badges: { pendingApps: number; pendingDevs: number; openReports: number };
+  settings?: SystemSettingsRecord | null;
   children: React.ReactNode;
 }) {
+  const brandName = (settings?.storeName || "Barq App Store").toUpperCase();
+  const brandLogo = settings?.storeLogoUrl?.startsWith("https://")
+    ? settings.storeLogoUrl
+    : "";
+  const brandColor =
+    settings?.primaryColorHex && /^#[0-9a-fA-F]{6}$/.test(settings.primaryColorHex)
+      ? settings.primaryColorHex
+      : undefined;
+  const footerText =
+    settings?.footerText?.trim() || `${settings?.storeName || "Barq App Store"} • Super Admin Console`;
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   // All 18 navigation views + Logout button = 19 exact sidebar entries
@@ -87,6 +100,7 @@ export function SidebarLayout({
       badge: badges.openReports,
     },
     { id: "banners", label: "Banners", icon: ImageIcon },
+    { id: "pages", label: "Pages", icon: FileText },
     { id: "featured", label: "Featured Apps", icon: Star },
     { id: "notifications", label: "Notifications", icon: Bell },
     { id: "analytics", label: "Analytics", icon: BarChart3 },
@@ -106,13 +120,20 @@ export function SidebarLayout({
   const renderNavContent = () => (
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between px-5 py-5 border-b border-emerald-800/40 dark:border-slate-800">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-barq-600 text-white flex items-center justify-center shadow-md">
-            <Zap className="w-5 h-5" />
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className="w-9 h-9 rounded-xl bg-barq-600 text-white flex items-center justify-center shadow-md overflow-hidden shrink-0"
+            style={brandColor ? { backgroundColor: brandColor } : undefined}
+          >
+            {brandLogo ? (
+              <img src={brandLogo} alt={brandName} className="w-full h-full object-cover" />
+            ) : (
+              <Zap className="w-5 h-5" />
+            )}
           </div>
-          <div>
-            <p className="text-sm font-extrabold tracking-tight text-white leading-tight">
-              BARQ APP STORE
+          <div className="min-w-0">
+            <p className="text-sm font-extrabold tracking-tight text-white leading-tight truncate">
+              {brandName}
             </p>
             <p className="text-[11px] text-emerald-300 font-medium">
               Super Admin
@@ -141,6 +162,7 @@ export function SidebarLayout({
                   ? "bg-emerald-500 text-white shadow-sm"
                   : "text-emerald-100/85 hover:bg-white/10 hover:text-white"
               }`}
+              style={isSelected && brandColor ? { backgroundColor: brandColor } : undefined}
             >
               <Icon className="w-4 h-4 shrink-0" />
               <span className="truncate flex-1 text-left">{item.label}</span>
@@ -235,6 +257,31 @@ export function SidebarLayout({
         <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto">
           {children}
         </main>
+        <footer className="px-6 py-3 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-3">
+          <span>{footerText}</span>
+          <div className="flex flex-wrap items-center gap-3">
+            {settings?.websiteUrl?.startsWith("https://") && (
+              <a
+                href={settings.websiteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-barq-700 dark:text-emerald-400 hover:underline"
+              >
+                Website
+              </a>
+            )}
+            {settings?.supportWhatsapp && (
+              <a
+                href={`https://wa.me/${settings.supportWhatsapp.replace(/[^0-9]/g, "")}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-barq-700 dark:text-emerald-400 hover:underline"
+              >
+                WhatsApp: {settings.supportWhatsapp}
+              </a>
+            )}
+          </div>
+        </footer>
       </div>
     </div>
   );

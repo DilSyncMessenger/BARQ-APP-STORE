@@ -44,9 +44,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.i18n.LocalBarqStrings
 import com.example.model.AppListing
 import com.example.model.StoreCategory
@@ -122,10 +124,32 @@ fun CategoriesScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
                             .clip(RoundedCornerShape(22.dp))
-                            .background(Brush.linearGradient(listOf(Emerald900, Emerald600)))
-                            .padding(20.dp),
+                            .background(Brush.linearGradient(listOf(Emerald900, Emerald600))),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (cat.bannerUrl.startsWith("https://")) {
+                            AsyncImage(
+                                model = cat.bannerUrl,
+                                contentDescription = cat.localizedName(strings.isUrdu),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.matchParentSize(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Emerald900.copy(alpha = 0.88f),
+                                                Emerald600.copy(alpha = 0.52f),
+                                            )
+                                        )
+                                    )
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(20.dp),
+                        ) {
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = Color.White.copy(alpha = 0.2f),
@@ -258,12 +282,21 @@ fun CategoriesScreen(
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(MaterialTheme.colorScheme.primaryContainer),
                                     ) {
-                                        Icon(
-                                            imageVector = categoryIconFor(category.iconKey),
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(24.dp),
-                                        )
+                                        if (category.bannerUrl.startsWith("https://")) {
+                                            AsyncImage(
+                                                model = category.bannerUrl,
+                                                contentDescription = category.localizedName(strings.isUrdu),
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = categoryIconFor(category.iconKey),
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(24.dp),
+                                            )
+                                        }
                                     }
                                     Spacer(Modifier.height(12.dp))
                                     Text(

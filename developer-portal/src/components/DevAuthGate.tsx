@@ -10,20 +10,35 @@ import {
   updateProfile,
   type User,
 } from "firebase/auth";
-import { CheckCircle2, Code2, MailCheck, Upload, Zap } from "lucide-react";
+import { CheckCircle2, Code2, CreditCard, KeyRound, MailCheck, Upload, Zap } from "lucide-react";
 import { auth, isFirebaseConfigured } from "../firebase";
 import {
   developerApi,
+  normalizePaymentCode,
   uploadDeveloperImage,
 } from "../api/developerApi";
+import type { SystemSettingsRecord } from "../types";
 
 export function DevAuthGate({
   unverifiedUser,
   onRefreshUser,
+  settings,
 }: {
   unverifiedUser: User | null;
   onRefreshUser: () => void;
+  settings?: SystemSettingsRecord | null;
 }) {
+  const storeName = settings?.storeName?.trim() || "BARQ APP STORE";
+  const storeTagline =
+    settings?.storeTaglineEn?.trim() || "Developer Console & APK Studio";
+  const logoUrl =
+    settings?.storeLogoUrl && settings.storeLogoUrl.startsWith("https://")
+      ? settings.storeLogoUrl
+      : "";
+  const brandHex =
+    settings?.primaryColorHex && /^#[0-9a-fA-F]{6}$/.test(settings.primaryColorHex)
+      ? settings.primaryColorHex
+      : "";
   const [mode, setMode] = useState<"login" | "register">("login");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -39,6 +54,7 @@ export function DevAuthGate({
     password: "",
     description: "",
     website: "",
+    paymentCode: "",
   });
 
   if (!isFirebaseConfigured || !auth) {
@@ -170,6 +186,7 @@ export function DevAuthGate({
           description: form.description.trim(),
           website: form.website.trim(),
           profileImageUrl,
+          paymentCode: normalizePaymentCode(form.paymentCode),
         })
       );
 
@@ -199,15 +216,26 @@ export function DevAuthGate({
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-barq-950 via-barq-900 to-slate-950 p-4 py-10">
       <div className="w-full max-w-xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl overflow-hidden border border-emerald-200/20">
-        <div className="bg-barq-900 px-8 py-6 text-white flex items-center justify-between gap-4">
+        <div
+          className="bg-barq-900 px-8 py-6 text-white flex items-center justify-between gap-4"
+          style={brandHex ? { backgroundColor: brandHex } : undefined}
+        >
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-emerald-400/20 border border-emerald-300/40 flex items-center justify-center">
-              <Code2 className="w-6 h-6 text-emerald-300" />
+            <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/30 flex items-center justify-center overflow-hidden shrink-0">
+              {logoUrl ? (
+                <img
+                  src={logoUrl}
+                  alt={storeName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <Code2 className="w-6 h-6 text-emerald-200" />
+              )}
             </div>
             <div>
-              <h1 className="text-xl font-extrabold">BARQ APP STORE</h1>
-              <p className="text-xs text-emerald-200 font-medium">
-                Developer Console & APK Studio
+              <h1 className="text-xl font-extrabold">{storeName}</h1>
+              <p className="text-xs text-white/85 font-medium">
+                {storeTagline}
               </p>
             </div>
           </div>
@@ -449,9 +477,30 @@ export function DevAuthGate({
                 />
               </div>
 
+              <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 space-y-2">
+                <label className="flex items-center gap-1.5 text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                  <KeyRound className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                  Payment Code (Optional — from Super Admin)
+                </label>
+                <input
+                  value={form.paymentCode}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      paymentCode: e.target.value.toUpperCase(),
+                    }))
+                  }
+                  placeholder="BARQ-XXXX-XXXX-XXXX"
+                  className="w-full px-3 py-2 font-mono text-xs rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-950"
+                />
+                <p className="text-[11px] text-emerald-800 dark:text-emerald-300">
+                  Have a unique payment code from Super Admin? Enter it now and it will activate right after email verification.
+                </p>
+              </div>
+
               <div className="p-3 rounded-xl bg-barq-50 dark:bg-barq-950/50 text-xs text-barq-900 dark:text-barq-200 flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 shrink-0 text-barq-700" />
-                New accounts start as <strong>pending</strong> until verified and approved by Super Admin.
+                New accounts start as <strong>pending</strong> unless verified by an auto-approve payment code.
               </div>
 
               <button
@@ -489,9 +538,11 @@ export function DevAuthGate({
  */
 export function CompleteRegistrationCard({
   user,
+  settings,
   onCompleted,
 }: {
   user: User;
+  settings?: SystemSettingsRecord | null;
   onCompleted: () => void;
 }) {
   const [form, setForm] = useState({
@@ -502,10 +553,20 @@ export function CompleteRegistrationCard({
     description: "",
     website: "",
     profileImageUrl: user.photoURL?.startsWith("https://") ? user.photoURL : "",
+    paymentMethod: "jazzcash",
+    paymentReference: "",
+    paymentProofUrl: "",
+    paymentCode: "",
   });
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [proofFile, setProofFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  const feeEnabled = Boolean(settings?.developerFeeEnabled && Number(settings?.developerFeeAmount || 0) > 0);
+  const feeCurrency = settings?.developerFeeCurrency || "PKR";
+  const feeAmount = Number(settings?.developerFeeAmount || 0);
+  const freeAppsLimit = settings?.freeAppModeEnabled ? Number(settings?.defaultFreeAppLimit || 0) : 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -520,6 +581,14 @@ export function CompleteRegistrationCard({
           file: avatarFile,
         });
       }
+      let paymentProofUrl = form.paymentProofUrl.trim();
+      if (proofFile) {
+        paymentProofUrl = await uploadDeveloperImage({
+          uid: user.uid,
+          kind: "payment",
+          file: proofFile,
+        });
+      }
       await developerApi.registerDeveloper({
         fullName: form.fullName,
         developerName: form.developerName,
@@ -528,6 +597,12 @@ export function CompleteRegistrationCard({
         description: form.description,
         website: form.website,
         profileImageUrl,
+        paymentMethod: form.paymentReference.trim() || paymentProofUrl ? form.paymentMethod : undefined,
+        paymentReference: form.paymentReference.trim(),
+        paymentProofUrl,
+        paymentAmount: feeEnabled ? feeAmount : 0,
+        paymentCurrency: feeCurrency,
+        paymentCode: normalizePaymentCode(form.paymentCode),
       });
       onCompleted();
     } catch (err) {
@@ -622,7 +697,7 @@ export function CompleteRegistrationCard({
               <label className="w-full px-3 py-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 flex items-center gap-2 cursor-pointer text-xs">
                 <Upload className="w-4 h-4" />
                 <span className="truncate">
-                  {avatarFile ? avatarFile.name : "Upload PNG / JPG (Blaze)"}
+                  {avatarFile ? avatarFile.name : "Upload PNG / JPG (Cloudinary)"}
                 </span>
                 <input
                   type="file"
@@ -657,6 +732,107 @@ export function CompleteRegistrationCard({
             className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
           />
         </div>
+        <div className="p-4 rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 space-y-2">
+          <label className="flex items-center gap-2 text-xs font-bold text-emerald-900 dark:text-emerald-200">
+            <KeyRound className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+            Payment Code (Optional — from Super Admin)
+          </label>
+          <input
+            value={form.paymentCode}
+            onChange={(e) =>
+              setForm((f) => ({
+                ...f,
+                paymentCode: e.target.value.toUpperCase(),
+              }))
+            }
+            placeholder="BARQ-XXXX-XXXX-XXXX"
+            className="w-full px-3 py-2 font-mono text-xs rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-950"
+          />
+          <p className="text-[11px] text-emerald-800 dark:text-emerald-300">
+            Enter the unique one-time code issued by Super Admin to verify your registration payment instantly.
+          </p>
+        </div>
+
+        {feeEnabled && (
+          <div className="p-4 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 space-y-3">
+            <div className="flex items-start gap-2.5">
+              <CreditCard className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div className="text-xs space-y-1">
+                <p className="font-bold text-amber-900 dark:text-amber-200">
+                  Developer Registration Fee: {feeCurrency} {feeAmount.toLocaleString()}
+                </p>
+                {freeAppsLimit > 0 && (
+                  <p className="text-emerald-800 dark:text-emerald-300 font-semibold">
+                    Free Publishing Quota: You can publish up to {freeAppsLimit} free app(s) before payment is required.
+                  </p>
+                )}
+                {(settings?.developerFeeAccountTitle || settings?.developerFeeAccountNumber) && (
+                  <p className="text-amber-900 dark:text-amber-100 font-mono">
+                    {settings.developerFeeAccountTitle} {settings.developerFeeAccountNumber}
+                  </p>
+                )}
+                {settings?.developerFeeInstructions && (
+                  <p className="text-amber-800 dark:text-amber-300 leading-relaxed">
+                    {settings.developerFeeInstructions}
+                  </p>
+                )}
+                <p className="text-amber-700 dark:text-amber-400">
+                  Optional now: submit your payment proof below, or do it later from your Dashboard.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Payment Method</label>
+                <select
+                  value={form.paymentMethod}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, paymentMethod: e.target.value }))
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                >
+                  <option value="jazzcash">JazzCash</option>
+                  <option value="easypaisa">EasyPaisa</option>
+                  <option value="bank_transfer">Bank Transfer</option>
+                  <option value="card">Card</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  Transaction / Reference ID
+                </label>
+                <input
+                  value={form.paymentReference}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, paymentReference: e.target.value }))
+                  }
+                  placeholder="e.g. TXN-12345678"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold mb-1">
+                Receipt Screenshot (Optional, Cloudinary)
+              </label>
+              <label className="w-full px-3 py-2 rounded-xl border border-dashed border-amber-400 dark:border-amber-700 flex items-center gap-2 cursor-pointer text-xs bg-white/80 dark:bg-slate-950/60">
+                <Upload className="w-4 h-4 text-amber-700" />
+                <span className="truncate">
+                  {proofFile ? proofFile.name : "Upload receipt PNG / JPG / WebP"}
+                </span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => setProofFile(e.target.files?.[0] || null)}
+                />
+              </label>
+            </div>
+          </div>
+        )}
         <button
           disabled={busy}
           type="submit"

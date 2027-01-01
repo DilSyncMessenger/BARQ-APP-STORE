@@ -13,6 +13,7 @@ export type NavSection =
   | "reviews"
   | "reports"
   | "banners"
+  | "pages"
   | "featured"
   | "notifications"
   | "analytics"
@@ -106,6 +107,13 @@ export interface AppVersionRecord {
   updatedAt?: Timestamp | null;
 }
 
+export type DeveloperPaymentStatus =
+  | "unpaid"
+  | "pending_verification"
+  | "verified"
+  | "rejected"
+  | "not_required";
+
 export interface DeveloperRecord {
   id: string;
   developerId: string;
@@ -120,8 +128,42 @@ export interface DeveloperRecord {
   status: "pending" | "approved" | "rejected" | "suspended";
   accountStatus?: "pending" | "approved" | "rejected" | "suspended";
   rejectionReason?: string;
+  paymentStatus?: DeveloperPaymentStatus;
+  paymentAmount?: number;
+  paymentCurrency?: string;
+  paymentMethod?: "" | "bank_transfer" | "jazzcash" | "easypaisa" | "card" | "payment_code" | "other";
+  paymentReference?: string;
+  paymentCodeUsed?: string;
+  paymentProofUrl?: string;
+  paymentRejectionReason?: string;
+  paymentSubmittedAt?: Timestamp | null;
+  paymentVerifiedAt?: Timestamp | null;
+  paymentVerifiedBy?: string;
+  feeExempt?: boolean;
+  freeAppLimitOverride?: number;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
+}
+
+export type PaymentCodeStatus = "active" | "used" | "revoked";
+
+export interface PaymentCodeRecord {
+  id: string;
+  code: string;
+  status: PaymentCodeStatus;
+  label?: string;
+  amount: number;
+  currency: string;
+  feeExempt: boolean;
+  freeAppLimit: number;
+  autoApproveDeveloper: boolean;
+  assignedEmail?: string;
+  createdBy: string;
+  createdAt?: Timestamp | null;
+  expiresAt?: Timestamp | null;
+  usedBy?: string;
+  usedByEmail?: string;
+  usedAt?: Timestamp | null;
 }
 
 export interface UserRecord {
@@ -175,6 +217,27 @@ export interface BannerRecord {
   active: boolean;
   startsAt?: string;
   endsAt?: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export type StorePagePlacement = "legal" | "footer" | "home" | "developer" | "all";
+
+export interface StorePageRecord {
+  id: string;
+  slug: string;
+  titleEn: string;
+  titleUr?: string;
+  summaryEn?: string;
+  summaryUr?: string;
+  bodyEn?: string;
+  bodyUr?: string;
+  coverImageUrl?: string;
+  externalUrl?: string;
+  placement: StorePagePlacement;
+  showInMenu: boolean;
+  sortOrder: number;
+  active: boolean;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -324,6 +387,22 @@ export interface SystemSettingsRecord {
   registrationsOpen: boolean;
   downloadsEnabled: boolean;
   defaultLanguage: "en" | "ur";
+  storeLogoUrl?: string;
+  storeFaviconUrl?: string;
+  primaryColorHex?: string;
+  storeTaglineEn?: string;
+  storeTaglineUr?: string;
+  footerText?: string;
+  supportWhatsapp?: string;
+  websiteUrl?: string;
+  developerFeeEnabled?: boolean;
+  developerFeeAmount?: number;
+  developerFeeCurrency?: string;
+  developerFeeAccountTitle?: string;
+  developerFeeAccountNumber?: string;
+  developerFeeInstructions?: string;
+  freeAppModeEnabled?: boolean;
+  defaultFreeAppLimit?: number;
   updatedAt?: Timestamp | null;
 }
 

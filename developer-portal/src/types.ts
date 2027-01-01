@@ -11,6 +11,48 @@ export type DevNavSection =
 
 export type DeveloperStatus = "pending" | "approved" | "rejected" | "suspended";
 
+export type DeveloperPaymentStatus =
+  | "unpaid"
+  | "pending_verification"
+  | "verified"
+  | "rejected"
+  | "not_required";
+
+export interface SystemSettingsRecord {
+  id: string;
+  storeName: string;
+  supportEmail: string;
+  maintenanceMode: boolean;
+  minimumSupportedVersion: string;
+  featuredBannerTitle: string;
+  featuredBannerSubtitle: string;
+  allowNewRegistrations: boolean;
+  requireManualApproval: boolean;
+  maxApkSizeMb: number;
+  storeLogoUrl?: string;
+  storeFaviconUrl?: string;
+  contactEmail?: string;
+  privacyPolicyUrl?: string;
+  termsUrl?: string;
+  registrationsOpen?: boolean;
+  downloadsEnabled?: boolean;
+  primaryColorHex?: string;
+  storeTaglineEn?: string;
+  storeTaglineUr?: string;
+  footerText?: string;
+  supportWhatsapp?: string;
+  websiteUrl?: string;
+  developerFeeEnabled?: boolean;
+  developerFeeAmount?: number;
+  developerFeeCurrency?: string;
+  developerFeeAccountTitle?: string;
+  developerFeeAccountNumber?: string;
+  developerFeeInstructions?: string;
+  freeAppModeEnabled?: boolean;
+  defaultFreeAppLimit?: number;
+  updatedAt?: Timestamp | null;
+}
+
 export type ApprovalStatus =
   | "draft"
   | "pending"
@@ -36,6 +78,19 @@ export interface DeveloperProfile {
   status: DeveloperStatus;
   accountStatus?: DeveloperStatus;
   rejectionReason?: string;
+  paymentStatus?: DeveloperPaymentStatus;
+  paymentAmount?: number;
+  paymentCurrency?: string;
+  paymentMethod?: string;
+  paymentReference?: string;
+  paymentCodeUsed?: string;
+  paymentProofUrl?: string;
+  paymentRejectionReason?: string;
+  paymentSubmittedAt?: Timestamp | null;
+  paymentVerifiedAt?: Timestamp | null;
+  paymentVerifiedBy?: string;
+  feeExempt?: boolean;
+  freeAppLimitOverride?: number;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -118,6 +173,27 @@ export interface CategoryRecord {
   iconKey: string;
   sortOrder: number;
   active: boolean;
+}
+
+export type StorePagePlacement = "legal" | "footer" | "home" | "developer" | "all";
+
+export interface StorePageRecord {
+  id: string;
+  slug: string;
+  titleEn: string;
+  titleUr?: string;
+  summaryEn?: string;
+  summaryUr?: string;
+  bodyEn?: string;
+  bodyUr?: string;
+  coverImageUrl?: string;
+  externalUrl?: string;
+  placement: StorePagePlacement;
+  showInMenu: boolean;
+  sortOrder: number;
+  active: boolean;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
 }
 
 export type MalwareScanStatus =

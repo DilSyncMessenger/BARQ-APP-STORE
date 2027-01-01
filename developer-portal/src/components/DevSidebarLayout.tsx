@@ -14,7 +14,12 @@ import {
   UploadCloud,
   X,
 } from "lucide-react";
-import type { DevNavSection, DeveloperStatus } from "../types";
+import type {
+  DevNavSection,
+  DeveloperStatus,
+  StorePageRecord,
+  SystemSettingsRecord,
+} from "../types";
 import { StatusBadge } from "./UiPrimitives";
 
 export function DevSidebarLayout({
@@ -26,6 +31,8 @@ export function DevSidebarLayout({
   studioName,
   status,
   rejectionCount,
+  settings,
+  pages = [],
   children,
 }: {
   active: DevNavSection;
@@ -36,9 +43,27 @@ export function DevSidebarLayout({
   studioName: string;
   status: DeveloperStatus;
   rejectionCount: number;
+  settings?: SystemSettingsRecord | null;
+  pages?: StorePageRecord[];
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [activePage, setActivePage] = useState<StorePageRecord | null>(null);
+  const footerPages = pages.filter(
+    (p) =>
+      p.active &&
+      p.showInMenu &&
+      (p.placement === "footer" || p.placement === "developer" || p.placement === "all")
+  );
+  const brandHex =
+    settings?.primaryColorHex && /^#[0-9a-fA-F]{6}$/.test(settings.primaryColorHex)
+      ? settings.primaryColorHex
+      : "";
+  const storeName = settings?.storeName?.trim() || "BARQ STUDIO";
+  const logoUrl =
+    settings?.storeLogoUrl && settings.storeLogoUrl.startsWith("https://")
+      ? settings.storeLogoUrl
+      : "";
 
   const items: {
     id: DevNavSection;
@@ -68,14 +93,25 @@ export function DevSidebarLayout({
   const navContent = () => (
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between px-5 py-5 border-b border-emerald-800/40 dark:border-slate-800">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-barq-600 text-white flex items-center justify-center">
-            <Code2 className="w-5 h-5" />
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className="w-9 h-9 rounded-xl bg-barq-600 text-white flex items-center justify-center overflow-hidden shrink-0"
+            style={brandHex ? { backgroundColor: brandHex } : undefined}
+          >
+            {logoUrl ? (
+              <img
+                src={logoUrl}
+                alt={storeName}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <Code2 className="w-5 h-5" />
+            )}
           </div>
-          <div>
-            <p className="text-sm font-extrabold text-white">BARQ STUDIO</p>
-            <p className="text-[11px] text-emerald-300 font-medium">
-              Developer Portal
+          <div className="min-w-0">
+            <p className="text-sm font-extrabold text-white truncate">{storeName}</p>
+            <p className="text-[11px] text-emerald-300 font-medium truncate">
+              {settings?.storeTaglineEn?.trim() || "Developer Portal"}
             </p>
           </div>
         </div>
@@ -96,6 +132,7 @@ export function DevSidebarLayout({
             <button
               key={item.id}
               onClick={() => handleNav(item.id)}
+              style={selected && brandHex ? { backgroundColor: brandHex } : undefined}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
                 selected
                   ? "bg-emerald-500 text-white"
@@ -174,7 +211,129 @@ export function DevSidebarLayout({
         <main className="flex-1 p-4 sm:p-6 max-w-[1400px] w-full mx-auto">
           {children}
         </main>
+
+        {(settings?.footerText?.trim() ||
+          settings?.supportWhatsapp?.trim() ||
+          settings?.websiteUrl?.trim() ||
+          footerPages.length > 0) && (
+          <footer className="px-6 py-3 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-3">
+            <span>{settings?.footerText?.trim() || `${storeName} Developer Portal`}</span>
+            <div className="flex flex-wrap items-center gap-4">
+              {footerPages.map((pg) =>
+                pg.externalUrl?.startsWith("https://") && !pg.bodyEn?.trim() && !pg.bodyUr?.trim() ? (
+                  <a
+                    key={pg.id}
+                    href={pg.externalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-barq-700 dark:text-emerald-300 hover:underline font-medium"
+                  >
+                    {pg.titleEn}
+                  </a>
+                ) : (
+                  <button
+                    key={pg.id}
+                    type="button"
+                    onClick={() => setActivePage(pg)}
+                    className="text-barq-700 dark:text-emerald-300 hover:underline font-medium"
+                  >
+                    {pg.titleEn}
+                  </button>
+                )
+              )}
+              {settings?.websiteUrl?.trim().startsWith("https://") && (
+                <a
+                  href={settings.websiteUrl.trim()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-barq-700 dark:text-emerald-300 hover:underline font-medium"
+                >
+                  Website
+                </a>
+              )}
+              {settings?.supportWhatsapp?.trim() && (() => {
+                const digits = settings.supportWhatsapp.replace(/[^0-9]/g, "");
+                return digits ? (
+                  <a
+                    href={`https://wa.me/${digits}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-barq-700 dark:text-emerald-300 hover:underline font-medium"
+                  >
+                    Support WhatsApp: {settings.supportWhatsapp.trim()}
+                  </a>
+                ) : (
+                  <span>Support WhatsApp: {settings.supportWhatsapp.trim()}</span>
+                );
+              })()}
+            </div>
+          </footer>
+        )}
       </div>
+
+      {activePage && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm"
+            onClick={() => setActivePage(null)}
+          />
+          <div className="relative z-10 w-full max-w-xl max-h-[85vh] overflow-y-auto bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-extrabold">{activePage.titleEn}</h3>
+                {activePage.titleUr && (
+                  <p className="text-sm text-slate-500" dir="rtl">
+                    {activePage.titleUr}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivePage(null)}
+                aria-label="Close page"
+                className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {activePage.coverImageUrl?.startsWith("https://") && (
+              <img
+                src={activePage.coverImageUrl}
+                alt={activePage.titleEn}
+                className="w-full h-44 object-cover rounded-2xl"
+              />
+            )}
+            {activePage.summaryEn && (
+              <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                {activePage.summaryEn}
+              </p>
+            )}
+            {activePage.bodyEn && (
+              <p className="text-sm text-slate-600 dark:text-slate-300 whitespace-pre-wrap leading-relaxed">
+                {activePage.bodyEn}
+              </p>
+            )}
+            {activePage.bodyUr && (
+              <p
+                dir="rtl"
+                className="text-sm text-slate-600 dark:text-slate-300 whitespace-pre-wrap leading-relaxed pt-3 border-t border-slate-200 dark:border-slate-800"
+              >
+                {activePage.bodyUr}
+              </p>
+            )}
+            {activePage.externalUrl?.startsWith("https://") && (
+              <a
+                href={activePage.externalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-block text-sm font-semibold text-barq-700 dark:text-emerald-300 hover:underline"
+              >
+                Open Link: {activePage.externalUrl}
+              </a>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

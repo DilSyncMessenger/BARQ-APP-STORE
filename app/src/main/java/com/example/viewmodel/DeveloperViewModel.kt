@@ -89,16 +89,59 @@ class DeveloperViewModel(
         country: String,
         description: String,
         website: String,
+        paymentCode: String = "",
     ) {
         viewModelScope.launch {
             _busy.value = true
             developerRepo.registerDeveloper(
-                fullName, developerName, email, mobileNumber, country, description, website
-            ).onSuccess {
-                _message.value = "Developer application submitted. Pending Super Admin approval."
+                fullName, developerName, email, mobileNumber, country, description, website, paymentCode
+            ).onSuccess { autoApproved ->
+                _message.value = when {
+                    autoApproved -> "Payment code verified — your developer studio is approved!"
+                    paymentCode.isNotBlank() -> "Registration & payment code submitted! Payment verified."
+                    else -> "Developer application submitted. Pending Super Admin approval."
+                }
             }.onFailure { e ->
                 _message.value = e.localizedMessage ?: "Failed to register developer account."
             }
+            _busy.value = false
+        }
+    }
+
+    fun redeemPaymentCode(rawCode: String) {
+        viewModelScope.launch {
+            _busy.value = true
+            developerRepo.redeemPaymentCode(rawCode)
+                .onSuccess { (codeUsed, autoApproved) ->
+                    _message.value = if (autoApproved) {
+                        "Code $codeUsed verified — your studio is now approved!"
+                    } else {
+                        "Payment code $codeUsed verified successfully!"
+                    }
+                }
+                .onFailure { e ->
+                    _message.value = e.localizedMessage ?: "Could not verify payment code."
+                }
+            _busy.value = false
+        }
+    }
+
+    fun submitPaymentProof(
+        method: String,
+        reference: String,
+        proofUrl: String,
+        amount: Double,
+        currency: String,
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            developerRepo.submitPaymentProof(method, reference, proofUrl, amount, currency)
+                .onSuccess {
+                    _message.value = "Payment proof submitted for Super Admin verification."
+                }
+                .onFailure { e ->
+                    _message.value = e.localizedMessage ?: "Failed to submit payment proof."
+                }
             _busy.value = false
         }
     }

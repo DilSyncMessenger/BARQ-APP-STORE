@@ -7,8 +7,23 @@ import {
 } from "firebase/auth";
 import { Lock, ShieldCheck, Zap, Mail, KeyRound } from "lucide-react";
 import { auth, isFirebaseConfigured } from "../firebase";
+import type { SystemSettingsRecord } from "../types";
 
-export function AuthGate({ errorBanner }: { errorBanner?: string }) {
+export function AuthGate({
+  errorBanner,
+  settings,
+}: {
+  errorBanner?: string;
+  settings?: SystemSettingsRecord | null;
+}) {
+  const brandName = (settings?.storeName || "Barq App Store").toUpperCase();
+  const brandLogo = settings?.storeLogoUrl?.startsWith("https://")
+    ? settings.storeLogoUrl
+    : "";
+  const brandColor =
+    settings?.primaryColorHex && /^#[0-9a-fA-F]{6}$/.test(settings.primaryColorHex)
+      ? settings.primaryColorHex
+      : undefined;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -88,15 +103,22 @@ export function AuthGate({ errorBanner }: { errorBanner?: string }) {
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-barq-950 via-barq-900 to-slate-950 p-4">
       <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-emerald-200/20 overflow-hidden">
-        <div className="bg-barq-900 px-8 py-7 text-white flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-400/20 border border-emerald-300/40 flex items-center justify-center shrink-0">
-            <Zap className="w-7 h-7 text-emerald-300" />
+        <div
+          className="bg-barq-900 px-8 py-7 text-white flex items-center gap-4"
+          style={brandColor ? { backgroundColor: brandColor } : undefined}
+        >
+          <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0 overflow-hidden">
+            {brandLogo ? (
+              <img src={brandLogo} alt={brandName} className="w-full h-full object-cover" />
+            ) : (
+              <Zap className="w-7 h-7 text-emerald-300" />
+            )}
           </div>
-          <div>
-            <h1 className="text-xl font-extrabold tracking-tight">
-              BARQ APP STORE
+          <div className="min-w-0">
+            <h1 className="text-xl font-extrabold tracking-tight truncate">
+              {brandName}
             </h1>
-            <p className="text-xs text-emerald-200 font-medium flex items-center gap-1 mt-0.5">
+            <p className="text-xs text-emerald-100 font-medium flex items-center gap-1 mt-0.5">
               <ShieldCheck className="w-3.5 h-3.5" /> Super Admin Console
             </p>
           </div>

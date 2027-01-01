@@ -3,6 +3,7 @@ import type { UploadTask } from "firebase/storage";
 import {
   Ban,
   CheckCircle2,
+  CreditCard,
   Lock,
   Upload,
   UploadCloud,
@@ -13,8 +14,10 @@ import type {
   AppVersionRecord,
   ApprovalHistoryRecord,
   CategoryRecord,
+  DevNavSection,
   DeveloperProfile,
   SecurityScanRecord,
+  SystemSettingsRecord,
 } from "../types";
 import {
   computeSha256Hex,
@@ -34,16 +37,39 @@ import {
 export function UploadAppView({
   profile,
   categories,
+  settings,
+  appsCount = 0,
+  onNavigate,
   onToast,
   onCreated,
 }: {
   profile: DeveloperProfile;
   categories: CategoryRecord[];
+  settings?: SystemSettingsRecord | null;
+  appsCount?: number;
+  onNavigate?: (s: DevNavSection) => void;
   onToast: (kind: "success" | "error", text: string) => void;
   onCreated: () => void;
 }) {
   const status = profile.status || profile.accountStatus || "pending";
   const uploadTaskRef = useRef<UploadTask | null>(null);
+
+  const feeEnabled = Boolean(settings?.developerFeeEnabled);
+  const overrideLimit =
+    typeof profile.freeAppLimitOverride === "number"
+      ? profile.freeAppLimitOverride
+      : -1;
+  const effectiveFreeLimit =
+    overrideLimit >= 0
+      ? overrideLimit
+      : settings?.freeAppModeEnabled
+      ? Number(settings.defaultFreeAppLimit || 0)
+      : 0;
+  const isPaidOrExempt =
+    !feeEnabled ||
+    Boolean(profile.feeExempt) ||
+    profile.paymentStatus === "verified";
+  const canCreateNewApp = isPaidOrExempt || appsCount < effectiveFreeLimit;
 
   const [form, setForm] = useState({
     appName: "",
@@ -83,6 +109,45 @@ export function UploadAppView({
         <p className="text-sm text-slate-500 max-w-md mx-auto">
           Your account status is currently <strong>{status}</strong>. Only approved developers can upload APK binaries and submit applications to Barq App Store.
         </p>
+      </div>
+    );
+  }
+
+  if (!canCreateNewApp) {
+    return (
+      <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 rounded-2xl p-10 text-center space-y-4 max-w-2xl mx-auto">
+        <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">
+          <CreditCard className="w-7 h-7" />
+        </div>
+        <h3 className="text-xl font-extrabold">Developer Registration Payment Required</h3>
+        <p className="text-sm text-slate-600 dark:text-slate-300 max-w-lg mx-auto leading-relaxed">
+          You have used your free publishing quota ({appsCount}/{effectiveFreeLimit}). To publish more new applications, pay the one-time developer registration fee of{" "}
+          <strong>
+            {settings?.developerFeeCurrency || "PKR"}{" "}
+            {Number(settings?.developerFeeAmount || 0).toLocaleString()}
+          </strong>{" "}
+          and submit payment proof for Super Admin verification. Existing apps can still be updated anytime.
+        </p>
+        <div className="flex flex-wrap justify-center gap-3 pt-1">
+          {onNavigate && (
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigate("dashboard")}
+                className="px-5 py-2.5 rounded-xl bg-barq-700 hover:bg-barq-800 text-white text-sm font-bold"
+              >
+                Go to Dashboard & Submit Proof
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate("account-settings")}
+                className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-semibold"
+              >
+                Account Payment Settings
+              </button>
+            </>
+          )}
+        </div>
       </div>
     );
   }
@@ -263,6 +328,15 @@ export function UploadAppView({
           Package names are locked globally to prevent duplicates. All APKs remain private until approved and published.
         </p>
       </div>
+
+      {!isPaidOrExempt && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+          <span>
+            Publishing under free app quota: <strong>{appsCount + 1} of {effectiveFreeLimit}</strong> free app slot(s).
+          </span>
+        </div>
+      )}
 
       {/* Secure APK Uploader */}
       <div className="p-5 rounded-2xl border-2 border-dashed border-barq-300 dark:border-barq-800 bg-barq-50/40 dark:bg-barq-950/30 space-y-3">

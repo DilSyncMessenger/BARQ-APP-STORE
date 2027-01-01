@@ -110,6 +110,9 @@ class DeveloperRepository(
                 throw unwrapped
             }
 
+    private fun normalizePaymentCode(raw: String): String =
+        raw.trim().uppercase().replace(Regex("[^A-Z0-9-]"), "")
+
     suspend fun registerDeveloper(
         fullName: String,
         developerName: String,
@@ -118,7 +121,8 @@ class DeveloperRepository(
         country: String,
         description: String,
         website: String,
-    ): Result<Unit> {
+        paymentCode: String = "",
+    ): Result<Boolean> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "developers/$uid"
         return try {
@@ -128,6 +132,112 @@ class DeveloperRepository(
             require(description.trim().length >= 5) { "Description must be at least 5 characters." }
 
             val docRef = db.collection("developers").document(uid)
+            val cleanCode = normalizePaymentCode(paymentCode)
+            if (cleanCode.isNotBlank()) {
+                require(cleanCode.matches(Regex("^[A-Z0-9-]{8,32}$"))) {
+                    "Payment code format is invalid (e.g. BARQ-XXXX-XXXX-XXXX)."
+                }
+                val codeRef = db.collection("payment_codes").document(cleanCode)
+                val authEmailLower = (auth.currentUser?.email ?: email).trim().lowercase().take(200)
+                val autoApproved = db.runTransaction { tx ->
+                    val codeSnap = tx.get(codeRef)
+                    val devSnap = tx.get(docRef)
+                    if (!codeSnap.exists()) {
+                        throw IllegalArgumentException("Invalid or unavailable payment code.")
+                    }
+                    if (codeSnap.getString("status") != "active") {
+                        throw IllegalStateException("This payment code has already been used or revoked.")
+                    }
+                    val assigned = (codeSnap.getString("assignedEmail") ?: "").trim().lowercase()
+                    if (assigned.isNotEmpty() && assigned != authEmailLower) {
+                        throw IllegalStateException("This payment code is locked to a different email address.")
+                    }
+                    val expiresAt = codeSnap.getTimestamp("expiresAt")
+                    if (expiresAt != null && expiresAt.toDate().time <= System.currentTimeMillis()) {
+                        throw IllegalStateException("This payment code has expired.")
+                    }
+
+                    val approveNow = codeSnap.getBoolean("autoApproveDeveloper") == true
+                    val amount = (codeSnap.getDouble("amount") ?: 0.0).coerceIn(0.0, 10_000_000.0)
+                    val currency = (codeSnap.getString("currency") ?: "PKR").take(12)
+                    val feeExempt = codeSnap.getBoolean("feeExempt") == true
+                    val freeLimit = codeSnap.getLong("freeAppLimit") ?: -1L
+
+                    tx.update(
+                        codeRef,
+                        mapOf(
+                            "status" to "used",
+                            "usedBy" to uid,
+                            "usedByEmail" to authEmailLower,
+                            "usedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+
+                    if (devSnap.exists()) {
+                        require(devSnap.getString("paymentStatus") != "verified") {
+                            "Payment is already verified for this account."
+                        }
+                        val nextStatus = if (approveNow) "approved" else (devSnap.getString("status") ?: "pending")
+                        tx.update(
+                            docRef,
+                            mapOf(
+                                "fullName" to fullName.trim().take(100),
+                                "developerName" to developerName.trim().take(100),
+                                "mobileNumber" to mobileNumber.trim().take(40),
+                                "country" to country.trim().take(80),
+                                "description" to description.trim().take(1000),
+                                "website" to website.trim().take(500),
+                                "status" to nextStatus,
+                                "accountStatus" to nextStatus,
+                                "paymentStatus" to "verified",
+                                "paymentMethod" to "payment_code",
+                                "paymentReference" to cleanCode,
+                                "paymentCodeUsed" to cleanCode,
+                                "paymentAmount" to amount,
+                                "paymentCurrency" to currency,
+                                "paymentRejectionReason" to "",
+                                "paymentVerifiedAt" to FieldValue.serverTimestamp(),
+                                "paymentVerifiedBy" to "payment_code",
+                                "feeExempt" to feeExempt,
+                                "freeAppLimitOverride" to freeLimit,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        )
+                    } else {
+                        val nextStatus = if (approveNow) "approved" else "pending"
+                        tx.set(
+                            docRef,
+                            mapOf(
+                                "developerId" to uid,
+                                "fullName" to fullName.trim().take(100),
+                                "developerName" to developerName.trim().take(100),
+                                "email" to email.trim().take(200),
+                                "mobileNumber" to mobileNumber.trim().take(40),
+                                "country" to country.trim().take(80),
+                                "description" to description.trim().take(1000),
+                                "website" to website.trim().take(500),
+                                "status" to nextStatus,
+                                "accountStatus" to nextStatus,
+                                "paymentStatus" to "verified",
+                                "paymentMethod" to "payment_code",
+                                "paymentReference" to cleanCode,
+                                "paymentCodeUsed" to cleanCode,
+                                "paymentAmount" to amount,
+                                "paymentCurrency" to currency,
+                                "paymentVerifiedAt" to FieldValue.serverTimestamp(),
+                                "paymentVerifiedBy" to "payment_code",
+                                "feeExempt" to feeExempt,
+                                "freeAppLimitOverride" to freeLimit,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        )
+                    }
+                    approveNow
+                }.await()
+                return Result.success(autoApproved)
+            }
+
             val snap = docRef.get().await()
             if (snap.exists()) {
                 docRef.update(
@@ -159,11 +269,152 @@ class DeveloperRepository(
                     )
                 ).await()
             }
+            Result.success(false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val friendly = if (e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true && paymentCode.isNotBlank()) {
+                IllegalStateException("Invalid, already used, expired, or email-locked payment code.")
+            } else {
+                e
+            }
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(friendly)
+        }
+    }
+
+    suspend fun redeemPaymentCode(rawCode: String): Result<Pair<String, Boolean>> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanCode = normalizePaymentCode(rawCode)
+        val path = "payment_codes/$cleanCode"
+        return try {
+            require(cleanCode.matches(Regex("^[A-Z0-9-]{8,32}$"))) {
+                "Enter a valid payment code (e.g. BARQ-XXXX-XXXX-XXXX)."
+            }
+            val codeRef = db.collection("payment_codes").document(cleanCode)
+            val devRef = db.collection("developers").document(uid)
+            val authEmailLower = (auth.currentUser?.email ?: "").trim().lowercase().take(200)
+
+            val autoApproved = db.runTransaction { tx ->
+                val codeSnap = tx.get(codeRef)
+                val devSnap = tx.get(devRef)
+                if (!devSnap.exists()) {
+                    throw IllegalStateException("Complete your developer profile first.")
+                }
+                if (devSnap.getString("paymentStatus") == "verified") {
+                    throw IllegalStateException("Payment is already verified for this account.")
+                }
+                if (!codeSnap.exists()) {
+                    throw IllegalArgumentException("Invalid or unavailable payment code.")
+                }
+                if (codeSnap.getString("status") != "active") {
+                    throw IllegalStateException("This payment code has already been used or revoked.")
+                }
+                val assigned = (codeSnap.getString("assignedEmail") ?: "").trim().lowercase()
+                if (assigned.isNotEmpty() && assigned != authEmailLower) {
+                    throw IllegalStateException("This payment code is locked to a different email address.")
+                }
+                val expiresAt = codeSnap.getTimestamp("expiresAt")
+                if (expiresAt != null && expiresAt.toDate().time <= System.currentTimeMillis()) {
+                    throw IllegalStateException("This payment code has expired.")
+                }
+
+                val approveNow = codeSnap.getBoolean("autoApproveDeveloper") == true
+                val nextStatus = if (approveNow) "approved" else (devSnap.getString("status") ?: "pending")
+                val amount = (codeSnap.getDouble("amount") ?: 0.0).coerceIn(0.0, 10_000_000.0)
+                val currency = (codeSnap.getString("currency") ?: "PKR").take(12)
+                val feeExempt = codeSnap.getBoolean("feeExempt") == true
+                val freeLimit = codeSnap.getLong("freeAppLimit") ?: -1L
+
+                tx.update(
+                    codeRef,
+                    mapOf(
+                        "status" to "used",
+                        "usedBy" to uid,
+                        "usedByEmail" to authEmailLower,
+                        "usedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                tx.update(
+                    devRef,
+                    mapOf(
+                        "status" to nextStatus,
+                        "accountStatus" to nextStatus,
+                        "paymentStatus" to "verified",
+                        "paymentMethod" to "payment_code",
+                        "paymentReference" to cleanCode,
+                        "paymentCodeUsed" to cleanCode,
+                        "paymentAmount" to amount,
+                        "paymentCurrency" to currency,
+                        "paymentRejectionReason" to "",
+                        "paymentVerifiedAt" to FieldValue.serverTimestamp(),
+                        "paymentVerifiedBy" to "payment_code",
+                        "feeExempt" to feeExempt,
+                        "freeAppLimitOverride" to freeLimit,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                approveNow
+            }.await()
+            Result.success(cleanCode to autoApproved)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val friendly = if (e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true) {
+                IllegalStateException("Invalid, already used, expired, or email-locked payment code.")
+            } else {
+                e
+            }
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(friendly)
+        }
+    }
+
+    suspend fun submitPaymentProof(
+        method: String,
+        reference: String,
+        proofUrl: String,
+        amount: Double,
+        currency: String,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "developers/$uid"
+        return try {
+            val allowedMethods = setOf("bank_transfer", "jazzcash", "easypaisa", "card", "other")
+            val safeMethod = if (method in allowedMethods) method else "other"
+            val cleanRef = reference.trim().take(120)
+            val cleanProof = proofUrl.trim().take(1000)
+            require(cleanRef.isNotBlank() || cleanProof.startsWith("https://")) {
+                "Enter a transaction reference ID or upload a payment receipt."
+            }
+            if (cleanProof.isNotBlank()) {
+                require(cleanProof.startsWith("https://")) { "Receipt URL must start with https://" }
+            }
+            val safeAmount = amount.coerceIn(0.0, 10_000_000.0)
+            val safeCurrency = currency.trim().ifBlank { "PKR" }.take(12)
+            val docRef = db.collection("developers").document(uid)
+            val snap = docRef.get().await()
+            require(snap.exists()) { "Developer profile not found. Submit registration first." }
+            require(snap.getString("paymentStatus") != "verified") {
+                "Your payment is already verified."
+            }
+            docRef.update(
+                mapOf(
+                    "paymentStatus" to "pending_verification",
+                    "paymentMethod" to safeMethod,
+                    "paymentReference" to cleanRef,
+                    "paymentProofUrl" to cleanProof,
+                    "paymentAmount" to safeAmount,
+                    "paymentCurrency" to safeCurrency,
+                    "paymentSubmittedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

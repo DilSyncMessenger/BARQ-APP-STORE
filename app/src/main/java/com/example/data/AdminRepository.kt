@@ -6,17 +6,22 @@ import com.example.model.AppReview
 import com.example.model.AuditLogRecord
 import com.example.model.DefaultCatalogSeed
 import com.example.model.DeveloperProfile
+import com.example.model.PaymentCodeRecord
 import com.example.model.StoreBanner
 import com.example.model.StoreCategory
+import com.example.model.StorePageRecord
 import com.example.model.SystemSettings
 import com.example.model.UserProfile
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.snapshots
+import java.security.SecureRandom
+import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -103,6 +108,16 @@ class AdminRepository(
                 throw unwrapped
             }
 
+    fun observeAllPages(): Flow<List<StorePageRecord>> =
+        db.collection("store_pages").snapshots()
+            .map { it.toObjects(StorePageRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedBy { p -> p.sortOrder } }
+            .catch { error ->
+                val unwrapped = error.unwrapFirestoreError()
+                handleFirestoreError(unwrapped, OperationType.LIST, "store_pages")
+                emit(emptyList())
+            }
+
     fun observeAllReviews(): Flow<List<AppReview>> =
         db.collection("app_reviews").snapshots()
             .map { it.toObjects(AppReview::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -130,6 +145,16 @@ class AdminRepository(
             .catch { error ->
                 val unwrapped = error.unwrapFirestoreError()
                 handleFirestoreError(unwrapped, OperationType.LIST, "audit_logs")
+                throw unwrapped
+            }
+
+    fun observePaymentCodes(): Flow<List<PaymentCodeRecord>> =
+        db.collection("payment_codes").snapshots()
+            .map { it.toObjects(PaymentCodeRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedByDescending { c -> c.createdAt?.seconds ?: 0L } }
+            .catch { error ->
+                val unwrapped = error.unwrapFirestoreError()
+                handleFirestoreError(unwrapped, OperationType.LIST, "payment_codes")
                 throw unwrapped
             }
 
@@ -359,6 +384,200 @@ class AdminRepository(
         }
     }
 
+    suspend fun verifyDeveloperPayment(dev: DeveloperProfile, approveToo: Boolean): Result<Unit> {
+        return try {
+            val uid = adminUid()
+            val updates = mutableMapOf<String, Any>(
+                "paymentStatus" to "verified",
+                "paymentRejectionReason" to "",
+                "paymentVerifiedAt" to FieldValue.serverTimestamp(),
+                "paymentVerifiedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (approveToo) {
+                updates["status"] = "approved"
+                updates["accountStatus"] = "approved"
+                updates["rejectionReason"] = ""
+            }
+            db.collection("developers").document(dev.developerId).update(updates).await()
+            db.collection("notifications").document().set(
+                mapOf(
+                    "recipientId" to dev.developerId,
+                    "type" to "approval",
+                    "title" to if (approveToo) "Payment Verified & Account Approved" else "Developer Payment Verified",
+                    "body" to if (approveToo) {
+                        "Your payment proof was verified and your developer account is now approved."
+                    } else {
+                        "Your registration payment has been verified."
+                    },
+                    "senderId" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            logAudit(
+                if (approveToo) "DEV_PAYMENT_VERIFY_APPROVE" else "DEV_PAYMENT_VERIFY",
+                "developers",
+                dev.developerId,
+                "Verified payment for ${dev.developerName} (approveToo=$approveToo)",
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "developers/${dev.developerId}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun rejectDeveloperPayment(dev: DeveloperProfile, reason: String): Result<Unit> {
+        return try {
+            val uid = adminUid()
+            val cleanReason = reason.trim().ifBlank { "Payment proof could not be verified." }.take(500)
+            db.collection("developers").document(dev.developerId).update(
+                mapOf(
+                    "paymentStatus" to "rejected",
+                    "paymentRejectionReason" to cleanReason,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            db.collection("notifications").document().set(
+                mapOf(
+                    "recipientId" to dev.developerId,
+                    "type" to "rejection",
+                    "title" to "Payment Proof Rejected",
+                    "body" to cleanReason,
+                    "senderId" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            logAudit("DEV_PAYMENT_REJECT", "developers", dev.developerId, "Rejected payment proof for ${dev.developerName}")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "developers/${dev.developerId}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateDeveloperQuota(dev: DeveloperProfile, feeExempt: Boolean, freeAppLimitOverride: Long): Result<Unit> {
+        return try {
+            adminUid()
+            val safeLimit = freeAppLimitOverride.coerceIn(-1L, 1000L)
+            db.collection("developers").document(dev.developerId).update(
+                mapOf(
+                    "feeExempt" to feeExempt,
+                    "freeAppLimitOverride" to safeLimit,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            logAudit(
+                "DEV_QUOTA_UPDATE",
+                "developers",
+                dev.developerId,
+                "${dev.developerName}: feeExempt=$feeExempt, freeLimitOverride=$safeLimit",
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "developers/${dev.developerId}")
+            Result.failure(e)
+        }
+    }
+
+    // --- Payment Codes (Super Admin unique single-use codes) ---
+    fun generatePaymentCode(): String {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val random = SecureRandom()
+        val raw = buildString(12) {
+            repeat(12) { append(alphabet[random.nextInt(alphabet.length)]) }
+        }
+        return "BARQ-${raw.substring(0, 4)}-${raw.substring(4, 8)}-${raw.substring(8, 12)}"
+    }
+
+    suspend fun createPaymentCode(
+        customCode: String,
+        label: String,
+        amount: Double,
+        currency: String,
+        feeExempt: Boolean,
+        freeAppLimit: Long,
+        autoApproveDeveloper: Boolean,
+        assignedEmail: String,
+        expiresInDays: Int,
+    ): Result<String> {
+        return try {
+            val uid = adminUid()
+            val cleaned = customCode.trim().uppercase().replace(Regex("[^A-Z0-9-]"), "")
+            val code = cleaned.ifBlank { generatePaymentCode() }
+            require(code.matches(Regex("^[A-Z0-9-]{8,32}$"))) {
+                "Code must be 8–32 characters (A-Z, 0-9, hyphen)."
+            }
+            val codeRef = db.collection("payment_codes").document(code)
+            if (codeRef.get().await().exists()) {
+                throw IllegalStateException("Code $code already exists. Generate another.")
+            }
+            val cleanEmail = assignedEmail.trim().lowercase().take(200)
+            require(cleanEmail.isEmpty() || cleanEmail.contains("@")) {
+                "Assigned email must be valid."
+            }
+            val data = mutableMapOf<String, Any>(
+                "code" to code,
+                "status" to "active",
+                "label" to label.trim().take(120),
+                "amount" to amount.coerceIn(0.0, 10_000_000.0),
+                "currency" to currency.trim().uppercase().ifBlank { "PKR" }.take(12),
+                "feeExempt" to feeExempt,
+                "freeAppLimit" to freeAppLimit.coerceIn(-1L, 1000L),
+                "autoApproveDeveloper" to autoApproveDeveloper,
+                "assignedEmail" to cleanEmail,
+                "createdBy" to uid,
+                "createdAt" to FieldValue.serverTimestamp(),
+            )
+            if (expiresInDays > 0) {
+                val clamped = expiresInDays.coerceAtMost(365).toLong()
+                data["expiresAt"] = Timestamp(Date(System.currentTimeMillis() + clamped * 86_400_000L))
+            }
+            codeRef.set(data).await()
+            logAudit("PAYMENT_CODE_CREATE", "payment_codes", code, "Created code $code")
+            Result.success(code)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "payment_codes")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setPaymentCodeStatus(code: String, status: String): Result<Unit> {
+        return try {
+            adminUid()
+            db.collection("payment_codes").document(code).update("status", status).await()
+            logAudit("PAYMENT_CODE_$status", "payment_codes", code, "Set payment code $code -> $status")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "payment_codes/$code")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePaymentCode(code: String): Result<Unit> {
+        return try {
+            adminUid()
+            db.collection("payment_codes").document(code).delete().await()
+            logAudit("PAYMENT_CODE_DELETE", "payment_codes", code, "Deleted payment code $code")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "payment_codes/$code")
+            Result.failure(e)
+        }
+    }
+
     // --- User Management ---
     suspend fun updateUserStatus(user: UserProfile, newStatus: String): Result<Unit> {
         return try {
@@ -387,9 +606,13 @@ class AdminRepository(
         iconKey: String,
         sortOrder: Long,
         active: Boolean,
+        bannerUrl: String = "",
     ): Result<Unit> {
         return try {
             adminUid()
+            val cleanBanner = bannerUrl.trim().take(1000).let {
+                if (it.isBlank() || it.startsWith("https://")) it else ""
+            }
             val cleanId = if (!categoryId.isNullOrBlank()) {
                 categoryId
             } else {
@@ -403,6 +626,7 @@ class AdminRepository(
                         "nameEn" to nameEn.trim().take(80),
                         "nameUr" to nameUr.trim().ifBlank { nameEn.trim() }.take(80),
                         "iconKey" to iconKey.take(40),
+                        "bannerUrl" to cleanBanner,
                         "sortOrder" to sortOrder.coerceIn(0L, 1000L),
                         "active" to active,
                         "updatedAt" to FieldValue.serverTimestamp(),
@@ -414,6 +638,7 @@ class AdminRepository(
                         "nameEn" to nameEn.trim().take(80),
                         "nameUr" to nameUr.trim().ifBlank { nameEn.trim() }.take(80),
                         "iconKey" to iconKey.take(40),
+                        "bannerUrl" to cleanBanner,
                         "sortOrder" to sortOrder.coerceIn(0L, 1000L),
                         "active" to active,
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -456,9 +681,21 @@ class AdminRepository(
         destinationType: String,
         destinationId: String,
         active: Boolean,
+        imageUrl: String = "",
     ): Result<Unit> {
         return try {
             adminUid()
+            val cleanImageUrl = imageUrl.trim().take(1000).let {
+                if (it.isBlank() || it.startsWith("https://")) it else ""
+            }
+            val safeDestType = when (destinationType) {
+                "app", "category", "url", "none" -> destinationType
+                else -> "none"
+            }
+            val trimmedDestId = destinationId.trim().take(500)
+            if (safeDestType == "url" && trimmedDestId.isNotBlank() && !trimmedDestId.startsWith("https://")) {
+                return Result.failure(IllegalArgumentException("Banner destination URL must start with https://"))
+            }
             val docRef = if (!bannerId.isNullOrBlank()) {
                 db.collection("banners").document(bannerId)
             } else {
@@ -472,9 +709,10 @@ class AdminRepository(
                         "titleUr" to titleUr.trim().ifBlank { titleEn.trim() }.take(120),
                         "subtitleEn" to subtitleEn.trim().take(200),
                         "subtitleUr" to subtitleUr.trim().ifBlank { subtitleEn.trim() }.take(200),
+                        "imageUrl" to cleanImageUrl,
                         "artworkKey" to artworkKey,
-                        "destinationType" to destinationType,
-                        "destinationId" to destinationId.trim().take(128),
+                        "destinationType" to safeDestType,
+                        "destinationId" to if (safeDestType == "none") "" else trimmedDestId,
                         "active" to active,
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
@@ -486,9 +724,10 @@ class AdminRepository(
                         "titleUr" to titleUr.trim().ifBlank { titleEn.trim() }.take(120),
                         "subtitleEn" to subtitleEn.trim().take(200),
                         "subtitleUr" to subtitleUr.trim().ifBlank { subtitleEn.trim() }.take(200),
+                        "imageUrl" to cleanImageUrl,
                         "artworkKey" to artworkKey,
-                        "destinationType" to destinationType,
-                        "destinationId" to destinationId.trim().take(128),
+                        "destinationType" to safeDestType,
+                        "destinationId" to if (safeDestType == "none") "" else trimmedDestId,
                         "sortOrder" to 10L,
                         "active" to active,
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -516,6 +755,148 @@ class AdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, "banners/$bannerId")
+            Result.failure(e)
+        }
+    }
+
+    // --- Dynamic CMS Pages CRUD ---
+    suspend fun saveStorePage(
+        pageId: String?,
+        slugInput: String,
+        titleEn: String,
+        titleUr: String,
+        summaryEn: String,
+        summaryUr: String,
+        bodyEn: String,
+        bodyUr: String,
+        coverImageUrl: String,
+        externalUrl: String,
+        placement: String,
+        showInMenu: Boolean,
+        sortOrder: Long,
+        active: Boolean,
+    ): Result<Unit> {
+        return try {
+            adminUid()
+            val cleanSlug = (pageId?.ifBlank { null } ?: slugInput.ifBlank { titleEn })
+                .trim()
+                .lowercase()
+                .replace(Regex("[^a-z0-9-]+"), "-")
+                .trim('-')
+                .take(80)
+            if (!cleanSlug.matches(Regex("^[a-z0-9-]{2,80}$"))) {
+                return Result.failure(IllegalArgumentException("Page slug must be 2–80 characters (a-z, 0-9, hyphens)."))
+            }
+            val cleanTitle = titleEn.trim().take(120)
+            if (cleanTitle.isBlank()) {
+                return Result.failure(IllegalArgumentException("English title is required."))
+            }
+            val cleanHttps: (String) -> String = { raw ->
+                val t = raw.trim().take(1000)
+                if (t.isBlank() || t.startsWith("https://")) t else ""
+            }
+            val safePlacement = if (placement in listOf("legal", "footer", "home", "developer", "all")) placement else "legal"
+            val docRef = db.collection("store_pages").document(cleanSlug)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "titleEn" to cleanTitle,
+                        "titleUr" to titleUr.trim().take(120),
+                        "summaryEn" to summaryEn.trim().take(300),
+                        "summaryUr" to summaryUr.trim().take(300),
+                        "bodyEn" to bodyEn.trim().take(15000),
+                        "bodyUr" to bodyUr.trim().take(15000),
+                        "coverImageUrl" to cleanHttps(coverImageUrl),
+                        "externalUrl" to cleanHttps(externalUrl),
+                        "placement" to safePlacement,
+                        "showInMenu" to showInMenu,
+                        "sortOrder" to sortOrder.coerceIn(0L, 1000L),
+                        "active" to active,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "slug" to cleanSlug,
+                        "titleEn" to cleanTitle,
+                        "titleUr" to titleUr.trim().take(120),
+                        "summaryEn" to summaryEn.trim().take(300),
+                        "summaryUr" to summaryUr.trim().take(300),
+                        "bodyEn" to bodyEn.trim().take(15000),
+                        "bodyUr" to bodyUr.trim().take(15000),
+                        "coverImageUrl" to cleanHttps(coverImageUrl),
+                        "externalUrl" to cleanHttps(externalUrl),
+                        "placement" to safePlacement,
+                        "showInMenu" to showInMenu,
+                        "sortOrder" to sortOrder.coerceIn(0L, 1000L),
+                        "active" to active,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+            logAudit("PAGE_SAVE", "store_pages", cleanSlug, "Saved page $cleanTitle ($cleanSlug)")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "store_pages")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStorePage(slug: String): Result<Unit> {
+        return try {
+            adminUid()
+            db.collection("store_pages").document(slug).delete().await()
+            logAudit("PAGE_DELETE", "store_pages", slug, "Deleted page $slug")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "store_pages/$slug")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun seedDefaultPages(excludeSlug: String? = null): Result<Int> {
+        return try {
+            adminUid()
+            var created = 0
+            for (p in DefaultCatalogSeed.DEFAULT_PAGES) {
+                if (excludeSlug != null && p.slug == excludeSlug) continue
+                val docRef = db.collection("store_pages").document(p.slug)
+                if (!docRef.get().await().exists()) {
+                    docRef.set(
+                        mapOf(
+                            "slug" to p.slug,
+                            "titleEn" to p.titleEn,
+                            "titleUr" to p.titleUr,
+                            "summaryEn" to p.summaryEn,
+                            "summaryUr" to p.summaryUr,
+                            "bodyEn" to p.bodyEn,
+                            "bodyUr" to p.bodyUr,
+                            "coverImageUrl" to "",
+                            "externalUrl" to "",
+                            "placement" to p.placement,
+                            "showInMenu" to p.showInMenu,
+                            "sortOrder" to p.sortOrder,
+                            "active" to p.active,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                    created += 1
+                }
+            }
+            logAudit("PAGE_SEED", "store_pages", "batch", "Seeded $created default store pages")
+            Result.success(created)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "store_pages")
             Result.failure(e)
         }
     }
@@ -594,21 +975,44 @@ class AdminRepository(
     suspend fun saveSystemSettings(settings: SystemSettings): Result<Unit> {
         return try {
             adminUid()
+            val cleanHex = settings.primaryColorHex.trim().let {
+                if (it.matches(Regex("^#[0-9a-fA-F]{6}$"))) it else ""
+            }
+            val cleanHttps: (String) -> String = { raw ->
+                val t = raw.trim().take(1000)
+                if (t.isBlank() || t.startsWith("https://")) t else ""
+            }
             db.collection("system_settings").document("global").set(
                 mapOf(
-                    "storeName" to settings.storeName.trim().take(80),
+                    "storeName" to settings.storeName.trim().ifBlank { "Barq App Store" }.take(80),
                     "storeDescription" to settings.storeDescription.trim().take(500),
                     "contactEmail" to settings.contactEmail.trim().take(200),
-                    "privacyPolicyUrl" to settings.privacyPolicyUrl.trim().take(1000),
-                    "termsUrl" to settings.termsUrl.trim().take(1000),
+                    "privacyPolicyUrl" to cleanHttps(settings.privacyPolicyUrl),
+                    "termsUrl" to cleanHttps(settings.termsUrl),
                     "maintenanceMode" to settings.maintenanceMode,
                     "registrationsOpen" to settings.registrationsOpen,
                     "downloadsEnabled" to settings.downloadsEnabled,
                     "defaultLanguage" to if (settings.defaultLanguage == "ur") "ur" else "en",
+                    "storeLogoUrl" to cleanHttps(settings.storeLogoUrl),
+                    "storeFaviconUrl" to cleanHttps(settings.storeFaviconUrl),
+                    "primaryColorHex" to cleanHex,
+                    "storeTaglineEn" to settings.storeTaglineEn.trim().take(140),
+                    "storeTaglineUr" to settings.storeTaglineUr.trim().take(140),
+                    "footerText" to settings.footerText.trim().take(200),
+                    "supportWhatsapp" to settings.supportWhatsapp.trim().take(40),
+                    "websiteUrl" to cleanHttps(settings.websiteUrl),
+                    "developerFeeEnabled" to settings.developerFeeEnabled,
+                    "developerFeeAmount" to settings.developerFeeAmount.coerceIn(0.0, 10_000_000.0),
+                    "developerFeeCurrency" to settings.developerFeeCurrency.trim().ifBlank { "PKR" }.take(12),
+                    "developerFeeAccountTitle" to settings.developerFeeAccountTitle.trim().take(120),
+                    "developerFeeAccountNumber" to settings.developerFeeAccountNumber.trim().take(120),
+                    "developerFeeInstructions" to settings.developerFeeInstructions.trim().take(1000),
+                    "freeAppModeEnabled" to settings.freeAppModeEnabled,
+                    "defaultFreeAppLimit" to settings.defaultFreeAppLimit.coerceIn(0L, 1000L),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
-            logAudit("SETTINGS_UPDATE", "system_settings", "global", "Updated global store settings")
+            logAudit("SETTINGS_UPDATE", "system_settings", "global", "Updated global branding, fee, and store settings")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

@@ -45,15 +45,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.i18n.LocalBarqStrings
 import com.example.model.AppListing
 import com.example.model.StoreBanner
 import com.example.model.StoreCategory
+import com.example.model.StorePageRecord
 import com.example.model.SystemSettings
 import com.example.model.UiState
 import com.example.ui.components.AppCompactTile
@@ -86,8 +89,11 @@ fun HomeScreen(
     onCategoryClick: (StoreCategory) -> Unit,
     onSeeAllApps: () -> Unit,
     onOpenAdminConsole: () -> Unit,
+    pages: List<StorePageRecord> = emptyList(),
+    onPageClick: (StorePageRecord) -> Unit = {},
 ) {
     val strings = LocalBarqStrings.current
+    val uriHandler = LocalUriHandler.current
     val apps = (appsState as? UiState.Success)?.data ?: emptyList()
     val categories = (categoriesState as? UiState.Success)?.data ?: emptyList()
 
@@ -147,7 +153,7 @@ fun HomeScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                BarqBrandBadge(size = 38.dp)
+                BarqBrandBadge(size = 38.dp, logoUrl = settings.storeLogoUrl)
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -155,8 +161,13 @@ fun HomeScreen(
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
+                    val dynamicTagline = if (strings.isUrdu) {
+                        settings.storeTaglineUr.ifBlank { settings.storeTaglineEn }
+                    } else {
+                        settings.storeTaglineEn
+                    }
                     Text(
-                        text = strings.tagline,
+                        text = dynamicTagline.ifBlank { strings.tagline },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -274,6 +285,9 @@ fun HomeScreen(
                                     }
                                     banner.destinationType == "app" && banner.destinationId.isNotBlank() -> {
                                         apps.firstOrNull { it.docId == banner.destinationId }?.let(onAppClick)
+                                    }
+                                    banner.destinationType == "url" && banner.destinationId.startsWith("https://") -> {
+                                        runCatching { uriHandler.openUri(banner.destinationId.trim()) }
                                     }
                                 }
                             },
@@ -499,6 +513,91 @@ fun HomeScreen(
                             items(recentlyUpdated, key = { "upd_${it.docId}" }) { app ->
                                 AppCompactTile(app = app, onClick = { onAppClick(app) })
                             }
+                        }
+                    }
+                }
+            }
+        }
+        val footerPages = pages
+            .filter { it.active && it.showInMenu && it.placement in listOf("footer", "home", "all") }
+            .sortedBy { it.sortOrder }
+        if (settings.footerText.isNotBlank() || settings.supportWhatsapp.isNotBlank() || settings.websiteUrl.startsWith("https://") || footerPages.isNotEmpty()) {
+            item {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    if (footerPages.isNotEmpty()) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                        ) {
+                            items(footerPages, key = { "fp_${it.docId.ifBlank { it.slug }}" }) { pg ->
+                                Text(
+                                    text = pg.localizedTitle(strings.isUrdu),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    textDecoration = TextDecoration.Underline,
+                                    modifier = Modifier
+                                        .clickable {
+                                            if (pg.bodyEn.isBlank() && pg.bodyUr.isBlank() && pg.externalUrl.startsWith("https://")) {
+                                                runCatching { uriHandler.openUri(pg.externalUrl.trim()) }
+                                            } else {
+                                                onPageClick(pg)
+                                            }
+                                        }
+                                        .padding(vertical = 12.dp, horizontal = 8.dp)
+                                        .testTag("home_footer_page_${pg.slug}"),
+                                )
+                            }
+                        }
+                    }
+                    if (settings.footerText.isNotBlank()) {
+                        Text(
+                            text = settings.footerText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (settings.websiteUrl.startsWith("https://")) {
+                            Text(
+                                text = "Website",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                textDecoration = TextDecoration.Underline,
+                                modifier = Modifier
+                                    .clickable {
+                                        runCatching { uriHandler.openUri(settings.websiteUrl.trim()) }
+                                    }
+                                    .padding(vertical = 12.dp, horizontal = 6.dp)
+                                    .testTag("home_footer_website"),
+                            )
+                        }
+                        if (settings.supportWhatsapp.isNotBlank()) {
+                            val digits = settings.supportWhatsapp.filter(Char::isDigit)
+                            Text(
+                                text = "Support: ${settings.supportWhatsapp}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (digits.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                textDecoration = if (digits.isNotBlank()) TextDecoration.Underline else TextDecoration.None,
+                                modifier = if (digits.isNotBlank()) {
+                                    Modifier
+                                        .clickable {
+                                            runCatching { uriHandler.openUri("https://wa.me/$digits") }
+                                        }
+                                        .padding(vertical = 12.dp, horizontal = 6.dp)
+                                        .testTag("home_footer_whatsapp")
+                                } else {
+                                    Modifier.padding(vertical = 12.dp, horizontal = 6.dp)
+                                },
+                            )
                         }
                     }
                 }

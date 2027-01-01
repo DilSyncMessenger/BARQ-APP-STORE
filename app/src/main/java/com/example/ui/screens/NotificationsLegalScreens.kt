@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,7 +30,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
@@ -44,14 +48,19 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,19 +68,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import coil.compose.AsyncImage
 import com.example.i18n.LocalBarqStrings
+import com.example.model.DefaultCatalogSeed
 import com.example.model.NotificationFilterGroup
 import com.example.model.NotificationPreferences
 import com.example.model.NotificationType
 import com.example.model.StoreNotification
+import com.example.model.StorePageRecord
 import com.example.model.SystemSettings
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatusPill
+import com.example.ui.components.StorePageDeleteDialog
+import com.example.ui.components.StorePageDraft
+import com.example.ui.components.StorePageEditorDialog
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -494,49 +511,446 @@ private fun PrefToggleRow(
 @Composable
 fun LegalComplianceScreen(
     settings: SystemSettings,
+    pages: List<StorePageRecord> = emptyList(),
+    isAdmin: Boolean = false,
+    adminPages: List<StorePageRecord> = emptyList(),
+    busy: Boolean = false,
+    statusMessage: String? = null,
+    onClearStatus: () -> Unit = {},
+    onSavePage: ((StorePageDraft) -> Unit)? = null,
+    onDeletePage: ((String) -> Unit)? = null,
+    onSeedDefaults: (() -> Unit)? = null,
+    onUploadCoverImage: ((Uri, (String) -> Unit) -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val strings = LocalBarqStrings.current
+    val uriHandler = LocalUriHandler.current
     BackHandler(onBack = onBack)
 
-    val sections = listOf(
-        "Privacy Policy" to "We collect only essential authentication and marketplace interaction data (Google profile ID, submitted reviews, downloads, favorites, and developer submission metadata). Contact: ${settings.contactEmail}. Policy URL: ${settings.privacyPolicyUrl}",
-        "Terms of Service" to "Users download and install third-party Android APK packages at their own discretion via the Android Package Installer. Always verify developer trust before authorizing installation. Terms URL: ${settings.termsUrl}",
-        "Developer Agreement" to "All developers must confirm ownership or legal distribution rights before submitting any application. Manipulated APKs, unauthorized clones, or misleading metadata lead to immediate suspension.",
-        "Copyright & DMCA Policy" to "Report intellectual property violations via any app's Report action. Super Admin reviews reports and removes infringing listings with immutable audit logs.",
-        "Malware & Security Policy" to "Every app submission records SHA-256 checksums, minimum SDK, permissions, and signing certificate details. Zero malware or deceptive behavior is permitted on Barq App Store.",
-        "Content Guidelines" to "Reviews, descriptions, icons, and screenshots must remain respectful, accurate, and free of spam or abusive content.",
-        "Data Deletion Rights" to "You may remove your profile document at any time via Profile → Delete Account. Audit logs and safety reports remain immutable where required for platform integrity.",
-    )
+    val canManage = isAdmin && onSavePage != null && onDeletePage != null
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(statusMessage) {
+        if (!statusMessage.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(statusMessage)
+            onClearStatus()
+        }
+    }
+
+    var showEditor by remember { mutableStateOf(false) }
+    var editingPage by remember { mutableStateOf<StorePageRecord?>(null) }
+    var editingIsPersisted by remember { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf<StorePageRecord?>(null) }
+
+    val legalPlacements = remember { listOf("legal", "developer", "all", "footer") }
+    val sourcePages = if (canManage && adminPages.isNotEmpty()) adminPages else pages
+    val dynamicLegalPages = remember(sourcePages, canManage) {
+        sourcePages
+            .filter { (canManage || it.active) && it.placement in legalPlacements }
+            .sortedBy { it.sortOrder }
+    }
+    val hasPersistedLegal = if (canManage) adminPages.isNotEmpty() else dynamicLegalPages.isNotEmpty()
+
+    val fallbackPages = remember(settings) {
+        DefaultCatalogSeed.DEFAULT_PAGES
+            .filter { it.placement in legalPlacements }
+            .map { base ->
+                when (base.slug) {
+                    "privacy-policy" -> base.copy(
+                        bodyEn = if (settings.contactEmail.isNotBlank()) {
+                            "${base.bodyEn} Contact: ${settings.contactEmail}."
+                        } else base.bodyEn,
+                        externalUrl = settings.privacyPolicyUrl.takeIf { it.startsWith("https://") } ?: "",
+                    )
+                    "terms-of-service" -> base.copy(
+                        externalUrl = settings.termsUrl.takeIf { it.startsWith("https://") } ?: "",
+                    )
+                    else -> base
+                }
+            }
+            .sortedBy { it.sortOrder }
+    }
+
+    val displayList = if (hasPersistedLegal) dynamicLegalPages else fallbackPages
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(strings.legalCompliance) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("legal_back_button")) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (canManage) {
+                        IconButton(
+                            onClick = {
+                                editingPage = null
+                                editingIsPersisted = false
+                                showEditor = true
+                            },
+                            modifier = Modifier.testTag("legal_admin_add_page_button"),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Add legal page")
+                        }
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            if (busy) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                if (canManage) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(14.dp),
+                            ) {
+                                Text(
+                                    text = "Super Admin Controls",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = if (adminPages.isEmpty()) {
+                                        "Showing starter policies. Tap Load Defaults to save them, or use Edit / Delete / Add on any card."
+                                    } else {
+                                        "Edit, hide/publish, add, or delete any legal & policy page. Changes sync live to all apps and portals."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (adminPages.isEmpty() && onSeedDefaults != null) {
+                                        Button(
+                                            enabled = !busy,
+                                            onClick = onSeedDefaults,
+                                            modifier = Modifier.testTag("legal_admin_seed_defaults_button"),
+                                        ) {
+                                            Text("Load Defaults")
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        enabled = !busy,
+                                        onClick = {
+                                            editingPage = null
+                                            editingIsPersisted = false
+                                            showEditor = true
+                                        },
+                                        modifier = Modifier.testTag("legal_admin_banner_add_button"),
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Add Page")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (displayList.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            title = "No legal pages published",
+                            subtitle = if (canManage) "Tap Add Page or Load Defaults to publish legal policies." else "Store policies will appear here once published.",
+                        )
+                    }
+                } else {
+                    items(displayList, key = { it.docId.ifBlank { it.slug } }) { page ->
+                        val summary = page.localizedSummary(strings.isUrdu)
+                        val body = page.localizedBody(strings.isUrdu)
+                        val safeLink = page.externalUrl.trim().takeIf { it.startsWith("https://") }
+                        val persistedDoc = hasPersistedLegal && page.docId.isNotBlank()
+
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                if (page.coverImageUrl.startsWith("https://")) {
+                                    AsyncImage(
+                                        model = page.coverImageUrl.trim(),
+                                        contentDescription = page.localizedTitle(strings.isUrdu),
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(140.dp)
+                                            .clip(RoundedCornerShape(12.dp)),
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = page.localizedTitle(strings.isUrdu),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (canManage && !page.active) {
+                                        StatusPill("hidden")
+                                    }
+                                }
+                                if (summary.isNotBlank()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = summary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                if (body.isNotBlank()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = body,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (!safeLink.isNullOrBlank()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    TextButton(
+                                        onClick = { runCatching { uriHandler.openUri(safeLink) } },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.OpenInNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(safeLink)
+                                    }
+                                }
+                                if (canManage) {
+                                    HorizontalDivider(modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            text = if (page.active) "Published" else "Hidden",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Switch(
+                                            checked = page.active,
+                                            enabled = !busy,
+                                            onCheckedChange = { nowActive ->
+                                                onSavePage(
+                                                    StorePageDraft(
+                                                        pageId = if (persistedDoc) page.docId else null,
+                                                        slug = page.slug,
+                                                        titleEn = page.titleEn,
+                                                        titleUr = page.titleUr,
+                                                        summaryEn = page.summaryEn,
+                                                        summaryUr = page.summaryUr,
+                                                        bodyEn = page.bodyEn,
+                                                        bodyUr = page.bodyUr,
+                                                        coverImageUrl = page.coverImageUrl,
+                                                        externalUrl = page.externalUrl,
+                                                        placement = page.placement,
+                                                        showInMenu = page.showInMenu,
+                                                        sortOrder = page.sortOrder,
+                                                        active = nowActive,
+                                                    )
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("legal_admin_toggle_${page.slug}"),
+                                        )
+                                        IconButton(
+                                            enabled = !busy,
+                                            onClick = {
+                                                editingPage = page
+                                                editingIsPersisted = persistedDoc
+                                                showEditor = true
+                                            },
+                                            modifier = Modifier.testTag("legal_admin_edit_${page.slug}"),
+                                        ) {
+                                            Icon(Icons.Rounded.Edit, contentDescription = "Edit page")
+                                        }
+                                        IconButton(
+                                            enabled = !busy,
+                                            onClick = { deleteTarget = page },
+                                            modifier = Modifier.testTag("legal_admin_delete_${page.slug}"),
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Delete,
+                                                contentDescription = "Delete page",
+                                                tint = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (canManage && showEditor) {
+        StorePageEditorDialog(
+            editing = editingPage,
+            lockSlug = editingIsPersisted,
+            defaultSortOrder = displayList.size.toLong(),
+            defaultPlacement = "legal",
+            busy = busy,
+            onUploadCoverImage = onUploadCoverImage,
+            onDismiss = {
+                showEditor = false
+                editingPage = null
+            },
+            onSave = { draft ->
+                onSavePage(draft)
+                showEditor = false
+                editingPage = null
+            },
+        )
+    }
+
+    if (canManage) {
+        deleteTarget?.let { target ->
+            StorePageDeleteDialog(
+                target = target,
+                onDismiss = { deleteTarget = null },
+                onConfirm = {
+                    onDeletePage(target.docId.ifBlank { target.slug })
+                    deleteTarget = null
+                },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StorePageReaderScreen(
+    page: StorePageRecord,
+    onBack: () -> Unit,
+) {
+    val strings = LocalBarqStrings.current
+    val uriHandler = LocalUriHandler.current
+    BackHandler(onBack = onBack)
+
+    val primaryTitle = page.localizedTitle(strings.isUrdu)
+    val secondaryTitle = if (strings.isUrdu) page.titleEn else page.titleUr
+    val primarySummary = page.localizedSummary(strings.isUrdu)
+    val primaryBody = page.localizedBody(strings.isUrdu)
+    val secondaryBody = if (strings.isUrdu) page.bodyEn else page.bodyUr
+    val safeLink = page.externalUrl.trim().takeIf { it.startsWith("https://") }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(primaryTitle, maxLines = 1) },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("page_reader_back_button")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }
                 },
             )
         },
     ) { padding ->
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
+        Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
         ) {
-            items(sections) { (title, body) ->
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            if (page.coverImageUrl.startsWith("https://")) {
+                AsyncImage(
+                    model = page.coverImageUrl.trim(),
+                    contentDescription = primaryTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp)
+                        .clip(RoundedCornerShape(18.dp)),
+                )
+            }
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(16.dp),
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(6.dp))
-                        Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = primaryTitle,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (secondaryTitle.isNotBlank() && secondaryTitle != primaryTitle) {
+                        Text(
+                            text = secondaryTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (primarySummary.isNotBlank()) {
+                        Text(
+                            text = primarySummary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (primaryBody.isNotBlank()) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        Text(
+                            text = primaryBody,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    if (secondaryBody.isNotBlank() && secondaryBody != primaryBody) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        Text(
+                            text = secondaryBody,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (!safeLink.isNullOrBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        TextButton(
+                            onClick = { runCatching { uriHandler.openUri(safeLink) } },
+                            modifier = Modifier.testTag("page_reader_external_link"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(safeLink)
+                        }
                     }
                 }
             }

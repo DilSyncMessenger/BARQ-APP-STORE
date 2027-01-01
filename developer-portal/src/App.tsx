@@ -16,6 +16,8 @@ import type {
   DevNavSection,
   DeveloperProfile,
   SecurityScanRecord,
+  StorePageRecord,
+  SystemSettingsRecord,
 } from "./types";
 import { developerApi } from "./api/developerApi";
 import {
@@ -47,6 +49,8 @@ export function App() {
   const [history, setHistory] = useState<ApprovalHistoryRecord[]>([]);
   const [securityScans, setSecurityScans] = useState<SecurityScanRecord[]>([]);
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
+  const [pages, setPages] = useState<StorePageRecord[]>([]);
+  const [settings, setSettings] = useState<SystemSettingsRecord | null>(null);
   const [active, setActive] = useState<DevNavSection>("dashboard");
   const [updateTargetId, setUpdateTargetId] = useState<string | undefined>(
     undefined
@@ -77,26 +81,106 @@ export function App() {
     }
   }, [darkMode]);
 
-  const hydratePendingDraft = useCallback(async (verifiedUser: User) => {
-    const key = `barq_pending_dev_${verifiedUser.uid}`;
-    const raw = localStorage.getItem(key);
-    if (!raw) return;
-    try {
-      const payload = JSON.parse(raw) as {
-        fullName: string;
-        developerName: string;
-        mobileNumber?: string;
-        country: string;
-        description: string;
-        website?: string;
-        profileImageUrl?: string;
-      };
-      await developerApi.registerDeveloper(payload);
-      localStorage.removeItem(key);
-    } catch (err) {
-      console.warn("Pending developer draft sync deferred:", err);
+  useEffect(() => {
+    const storeName = settings?.storeName?.trim() || "Barq App Store";
+    document.title = `${storeName} — Developer Portal`;
+    const color = settings?.primaryColorHex?.trim() || "";
+    if (/^#[0-9a-fA-F]{6}$/.test(color)) {
+      document.documentElement.style.setProperty("--barq-brand", color);
+    } else {
+      document.documentElement.style.removeProperty("--barq-brand");
     }
+    const faviconCandidate =
+      (settings?.storeFaviconUrl?.trim().startsWith("https://")
+        ? settings.storeFaviconUrl.trim()
+        : "") ||
+      (settings?.storeLogoUrl?.trim().startsWith("https://")
+        ? settings.storeLogoUrl.trim()
+        : "");
+    if (faviconCandidate) {
+      const iconLink = document.getElementById(
+        "dynamic-favicon"
+      ) as HTMLLinkElement | null;
+      if (iconLink) {
+        iconLink.href = faviconCandidate;
+        iconLink.removeAttribute("type");
+      }
+      const appleLink = document.getElementById(
+        "dynamic-apple-icon"
+      ) as HTMLLinkElement | null;
+      if (appleLink) {
+        appleLink.href = faviconCandidate;
+      }
+    }
+  }, [settings]);
+
+  // Public global branding & fee configuration (loaded before login as well)
+  useEffect(() => {
+    if (!isFirebaseConfigured || !db) return;
+    return onSnapshot(
+      doc(db, "system_settings", "global"),
+      (snap) => {
+        setSettings(
+          snap.exists()
+            ? ({ id: snap.id, ...snap.data() } as SystemSettingsRecord)
+            : null
+        );
+      },
+      () => {
+        setSettings(null);
+      }
+    );
   }, []);
+
+  // Active CMS pages (public read allowed by Firestore rules)
+  useEffect(() => {
+    if (!isFirebaseConfigured || !db) return;
+    return onSnapshot(
+      query(collection(db, "store_pages"), where("active", "==", true)),
+      (snap) => {
+        const list = snap.docs.map(
+          (d) => ({ id: d.id, ...d.data() }) as StorePageRecord
+        );
+        list.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+        setPages(list);
+      },
+      () => {
+        setPages([]);
+      }
+    );
+  }, []);
+
+  const hydratePendingDraft = useCallback(
+    async (verifiedUser: User) => {
+      const key = `barq_pending_dev_${verifiedUser.uid}`;
+      const raw = localStorage.getItem(key);
+      if (!raw) return;
+      try {
+        const payload = JSON.parse(raw) as {
+          fullName: string;
+          developerName: string;
+          mobileNumber?: string;
+          country: string;
+          description: string;
+          website?: string;
+          profileImageUrl?: string;
+          paymentCode?: string;
+        };
+        await developerApi.registerDeveloper(payload);
+        localStorage.removeItem(key);
+        addToast("success", "Developer profile synced after email verification.");
+      } catch (err) {
+        console.warn("Pending developer draft sync deferred:", err);
+        addToast(
+          "error",
+          err instanceof Error
+            ? `Registration sync failed: ${err.message}`
+            : "Could not complete deferred registration. Please review your payment code."
+        );
+      }
+    },
+    [addToast]
+  );
 
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
@@ -197,19 +281,28 @@ export function App() {
 
   if (!isFirebaseConfigured || !user) {
     return (
-      <DevAuthGate
-        unverifiedUser={unverifiedUser}
-        onRefreshUser={async () => {
-          if (auth?.currentUser) {
-            await auth.currentUser.reload();
-            if (auth.currentUser.emailVerified) {
-              await hydratePendingDraft(auth.currentUser);
-              setUnverifiedUser(null);
-              setUser(auth.currentUser);
+      <>
+        <DevAuthGate
+          unverifiedUser={unverifiedUser}
+          settings={settings}
+          onRefreshUser={async () => {
+            if (auth?.currentUser) {
+              await auth.currentUser.reload();
+              if (auth.currentUser.emailVerified) {
+                await hydratePendingDraft(auth.currentUser);
+                setUnverifiedUser(null);
+                setUser(auth.currentUser);
+              }
             }
+          }}
+        />
+        <ToastContainer
+          toasts={toasts}
+          onDismiss={(id) =>
+            setToasts((prev) => prev.filter((t) => t.id !== id))
           }
-        }}
-      />
+        />
+      </>
     );
   }
 
@@ -226,6 +319,7 @@ export function App() {
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 p-6 py-12">
         <CompleteRegistrationCard
           user={user}
+          settings={settings}
           onCompleted={() =>
             addToast("success", "Developer registration submitted as pending.")
           }
@@ -252,6 +346,8 @@ export function App() {
           <DevDashboardView
             profile={profile}
             apps={apps}
+            settings={settings}
+            onToast={addToast}
             onNavigate={setActive}
           />
         );
@@ -272,6 +368,9 @@ export function App() {
           <UploadAppView
             profile={profile}
             categories={categories}
+            settings={settings}
+            appsCount={apps.length}
+            onNavigate={setActive}
             onToast={addToast}
             onCreated={() => setActive("my-apps")}
           />
@@ -302,6 +401,7 @@ export function App() {
           <AccountSettingsView
             user={user}
             profile={profile}
+            settings={settings}
             onToast={addToast}
           />
         );
@@ -319,6 +419,8 @@ export function App() {
         studioName={profile.developerName}
         status={devStatus}
         rejectionCount={rejectionCount}
+        settings={settings}
+        pages={pages}
       >
         {renderContent()}
       </DevSidebarLayout>

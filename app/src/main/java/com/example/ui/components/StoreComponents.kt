@@ -115,13 +115,15 @@ fun formatCount(count: Long): String = when {
 }
 
 @Composable
-fun BarqBrandBadge(size: Dp = 36.dp, modifier: Modifier = Modifier) {
-    val previewPainter = if (LocalInspectionMode.current) painterResource(R.drawable.ic_barq_logo) else null
+fun BarqBrandBadge(size: Dp = 36.dp, modifier: Modifier = Modifier, logoUrl: String = "") {
+    val fallbackPainter = painterResource(R.drawable.ic_barq_logo)
+    val model: Any = if (logoUrl.startsWith("https://")) logoUrl else R.drawable.ic_barq_logo
+    val previewPainter = if (LocalInspectionMode.current) fallbackPainter else null
     AsyncImage(
-        model = R.drawable.ic_barq_logo,
-        contentDescription = "Barq App Store logo",
-        placeholder = previewPainter,
-        error = previewPainter,
+        model = model,
+        contentDescription = "Store logo",
+        placeholder = previewPainter ?: fallbackPainter,
+        error = fallbackPainter,
         contentScale = ContentScale.Crop,
         modifier = modifier
             .size(size)

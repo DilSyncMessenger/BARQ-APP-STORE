@@ -4,8 +4,8 @@ import {
   verifyBeforeUpdateEmail,
   type User,
 } from "firebase/auth";
-import { Trash2, Upload } from "lucide-react";
-import type { DeveloperProfile } from "../types";
+import { CreditCard, ExternalLink, KeyRound, Trash2, Upload } from "lucide-react";
+import type { DeveloperProfile, SystemSettingsRecord } from "../types";
 import {
   developerApi,
   uploadDeveloperImage,
@@ -14,10 +14,12 @@ import {
 export function AccountSettingsView({
   user,
   profile,
+  settings,
   onToast,
 }: {
   user: User;
   profile: DeveloperProfile;
+  settings?: SystemSettingsRecord | null;
   onToast: (kind: "success" | "error", text: string) => void;
 }) {
   const [form, setForm] = useState({
@@ -33,6 +35,81 @@ export function AccountSettingsView({
   const [newEmail, setNewEmail] = useState("");
   const [deleteReason, setDeleteReason] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [payMethod, setPayMethod] = useState(profile.paymentMethod || "jazzcash");
+  const [payRef, setPayRef] = useState(profile.paymentReference || "");
+  const [payProofUrl, setPayProofUrl] = useState(profile.paymentProofUrl || "");
+  const [uploadingProof, setUploadingProof] = useState(false);
+  const [submittingProof, setSubmittingProof] = useState(false);
+  const [paymentCodeInput, setPaymentCodeInput] = useState("");
+  const [redeemingCode, setRedeemingCode] = useState(false);
+
+  const feeEnabled = Boolean(settings?.developerFeeEnabled);
+  const feeAmount = Number(settings?.developerFeeAmount || 0);
+  const feeCurrency = settings?.developerFeeCurrency || "PKR";
+  const payStatus = profile.paymentStatus || "unpaid";
+
+  const handleProofUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingProof(true);
+    try {
+      const url = await uploadDeveloperImage({
+        uid: user.uid,
+        kind: "payment",
+        file,
+      });
+      setPayProofUrl(url);
+      onToast("success", "Payment receipt uploaded to Cloudinary.");
+    } catch (err) {
+      onToast("error", err instanceof Error ? err.message : "Upload failed.");
+    } finally {
+      setUploadingProof(false);
+    }
+  };
+
+  const handleSubmitProof = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmittingProof(true);
+    try {
+      await developerApi.submitDeveloperPaymentProof({
+        method: payMethod,
+        reference: payRef,
+        proofUrl: payProofUrl,
+        amount: feeAmount,
+        currency: feeCurrency,
+      });
+      onToast("success", "Payment proof submitted for review.");
+    } catch (err) {
+      onToast("error", err instanceof Error ? err.message : "Submission failed.");
+    } finally {
+      setSubmittingProof(false);
+    }
+  };
+
+  const handleRedeemCode = async () => {
+    if (!paymentCodeInput.trim()) {
+      onToast("error", "Please enter your payment code.");
+      return;
+    }
+    setRedeemingCode(true);
+    try {
+      const res = await developerApi.redeemPaymentCode(paymentCodeInput);
+      setPaymentCodeInput("");
+      onToast(
+        "success",
+        res.autoApproved
+          ? `Code ${res.codeUsed} verified — your studio is now approved!`
+          : `Code ${res.codeUsed} verified successfully!`
+      );
+    } catch (err) {
+      onToast(
+        "error",
+        err instanceof Error ? err.message : "Could not redeem payment code."
+      );
+    } finally {
+      setRedeemingCode(false);
+    }
+  };
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -240,6 +317,161 @@ export function AccountSettingsView({
         >
           Save Profile
         </button>
+      </form>
+
+      {/* Payment Status & Proof Submission */}
+      <form
+        onSubmit={handleSubmitProof}
+        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-bold flex items-center gap-2">
+            <CreditCard className="w-4 h-4 text-barq-700" />
+            Payment Status & Proof Submission
+          </h3>
+          <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 capitalize">
+            {profile.feeExempt
+              ? "Fee Exempt"
+              : payStatus.replace(/_/g, " ")}
+          </span>
+        </div>
+
+        {profile.paymentCodeUsed && payStatus === "verified" && (
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+            <KeyRound className="w-3.5 h-3.5" />
+            Verified via code:{" "}
+            <span className="font-mono">{profile.paymentCodeUsed}</span>
+          </div>
+        )}
+
+        {!profile.feeExempt && payStatus !== "verified" && (
+          <div className="p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-emerald-900 dark:text-emerald-200">
+              <KeyRound className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+              Redeem Super Admin Payment Code
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                value={paymentCodeInput}
+                onChange={(e) =>
+                  setPaymentCodeInput(e.target.value.toUpperCase())
+                }
+                placeholder="BARQ-XXXX-XXXX-XXXX"
+                className="flex-1 min-w-[200px] px-3 py-2 font-mono text-xs rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-950"
+              />
+              <button
+                type="button"
+                disabled={redeemingCode}
+                onClick={handleRedeemCode}
+                className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-50"
+              >
+                {redeemingCode ? "Verifying..." : "Apply Code"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {feeEnabled && !profile.feeExempt && payStatus !== "verified" ? (
+          <>
+            {(settings?.developerFeeAccountTitle ||
+              settings?.developerFeeAccountNumber ||
+              settings?.developerFeeInstructions) && (
+              <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs space-y-1">
+                <p className="font-bold text-amber-900 dark:text-amber-200">
+                  Registration Fee: {feeCurrency} {feeAmount.toLocaleString()}
+                </p>
+                {(settings.developerFeeAccountTitle || settings.developerFeeAccountNumber) && (
+                  <p className="font-mono text-amber-900 dark:text-amber-100">
+                    {settings.developerFeeAccountTitle} — {settings.developerFeeAccountNumber}
+                  </p>
+                )}
+                {settings.developerFeeInstructions && (
+                  <p className="text-amber-800 dark:text-amber-300">
+                    {settings.developerFeeInstructions}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {payStatus === "rejected" && profile.paymentRejectionReason && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200">
+                <strong>Rejection reason:</strong> {profile.paymentRejectionReason}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Payment Method</label>
+                <select
+                  value={payMethod}
+                  onChange={(e) => setPayMethod(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="jazzcash">JazzCash</option>
+                  <option value="easypaisa">EasyPaisa</option>
+                  <option value="bank_transfer">Bank Transfer</option>
+                  <option value="card">Card</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  Transaction / Reference ID
+                </label>
+                <input
+                  value={payRef}
+                  onChange={(e) => setPayRef(e.target.value)}
+                  placeholder="TXN-123456"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="px-3 py-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5">
+                <Upload className="w-4 h-4" />
+                {uploadingProof
+                  ? "Uploading..."
+                  : payProofUrl
+                  ? "Replace Receipt"
+                  : "Upload Receipt (Cloudinary)"}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  disabled={uploadingProof}
+                  onChange={handleProofUpload}
+                />
+              </label>
+              {payProofUrl && payProofUrl.startsWith("https://") && (
+                <a
+                  href={payProofUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs font-semibold text-barq-700 dark:text-emerald-400 inline-flex items-center gap-1 hover:underline"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" /> View Receipt
+                </a>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={submittingProof || uploadingProof}
+              className="px-5 py-2.5 rounded-xl bg-barq-700 hover:bg-barq-800 text-white font-bold disabled:opacity-50"
+            >
+              {submittingProof ? "Submitting..." : "Submit Payment Proof"}
+            </button>
+          </>
+        ) : (
+          <p className="text-xs text-slate-500">
+            {profile.feeExempt
+              ? "Super Admin has exempted your developer account from the registration fee."
+              : payStatus === "verified"
+              ? "Your registration payment has been verified. You can publish apps freely."
+              : "No developer registration fee is currently required."}
+          </p>
+        )}
       </form>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

@@ -90,9 +90,19 @@ val BarqShapes = Shapes(
 fun BarqAppStoreTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     isUrdu: Boolean = false,
+    brandPrimaryHex: String = "",
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) BarqDarkColorScheme else BarqLightColorScheme
+    val baseScheme = if (darkTheme) BarqDarkColorScheme else BarqLightColorScheme
+    val customPrimary = parseBrandHex(brandPrimaryHex)
+    val colorScheme = if (customPrimary != null) {
+        baseScheme.copy(
+            primary = customPrimary,
+            secondary = customPrimary,
+        )
+    } else {
+        baseScheme
+    }
     val layoutDirection = if (isUrdu) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
@@ -102,5 +112,16 @@ fun BarqAppStoreTheme(
             shapes = BarqShapes,
             content = content,
         )
+    }
+}
+
+private fun parseBrandHex(raw: String): androidx.compose.ui.graphics.Color? {
+    val trimmed = raw.trim()
+    if (!trimmed.matches(Regex("^#[0-9a-fA-F]{6}$"))) return null
+    return try {
+        val rgb = trimmed.substring(1).toLong(16)
+        androidx.compose.ui.graphics.Color(0xFF000000L or rgb)
+    } catch (_: Exception) {
+        null
     }
 }

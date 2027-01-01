@@ -67,6 +67,7 @@ import com.example.model.AppListing
 import com.example.model.BarqNotificationExtras
 import com.example.model.NotificationPreferences
 import com.example.model.StoreCategory
+import com.example.model.StorePageRecord
 import com.example.model.UiState
 import com.example.service.BarqMessagingService
 import com.example.ui.screens.AdminConsoleScreen
@@ -81,6 +82,7 @@ import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.ProfileSettingsScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SplashScreen
+import com.example.ui.screens.StorePageReaderScreen
 import com.example.ui.theme.BarqAppStoreTheme
 import com.example.viewmodel.AdminViewModel
 import com.example.viewmodel.BarqViewModel
@@ -138,6 +140,7 @@ private sealed interface OverlayRoute {
     data class AppDetails(val app: AppListing) : OverlayRoute
     data object Notifications : OverlayRoute
     data object Legal : OverlayRoute
+    data class PageReader(val page: StorePageRecord) : OverlayRoute
     data object DeveloperPortal : OverlayRoute
     data object AdminConsole : OverlayRoute
 }
@@ -166,12 +169,17 @@ private fun BarqAppRoot(
     val isOnline by remember(context) { context.observeIsOnline() }
         .collectAsStateWithLifecycle(initialValue = true)
     var showSplash by remember { mutableStateOf(true) }
+    var brandPrimaryHex by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         delay(950L)
         showSplash = false
     }
 
-    BarqAppStoreTheme(darkTheme = darkTheme, isUrdu = strings.isUrdu) {
+    BarqAppStoreTheme(
+        darkTheme = darkTheme,
+        isUrdu = strings.isUrdu,
+        brandPrimaryHex = brandPrimaryHex,
+    ) {
         CompositionLocalProvider(LocalBarqStrings provides strings) {
             Crossfade(targetState = showSplash, label = "splash_crossfade") { splashing ->
                 if (splashing) {
@@ -199,6 +207,7 @@ private fun BarqAppRoot(
                                 onPersistNotificationPrefs = { np -> scope.launch { prefsRepo.setNotificationPreferences(np) } },
                                 onLanguageChange = { lang -> scope.launch { prefsRepo.setLanguage(lang) } },
                                 onThemeModeChange = { mode -> scope.launch { prefsRepo.setThemeMode(mode) } },
+                                onBrandColorChanged = { brandPrimaryHex = it },
                             )
                         }
                     }
@@ -220,6 +229,7 @@ private fun AuthenticatedBarqApp(
     onPersistNotificationPrefs: (NotificationPreferences) -> Unit,
     onLanguageChange: (String) -> Unit,
     onThemeModeChange: (String) -> Unit,
+    onBrandColorChanged: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -278,6 +288,7 @@ private fun AuthenticatedBarqApp(
     val appsState by barqViewModel.publishedApps.collectAsStateWithLifecycle()
     val categoriesState by barqViewModel.categories.collectAsStateWithLifecycle()
     val banners by barqViewModel.banners.collectAsStateWithLifecycle()
+    val storePages by barqViewModel.storePages.collectAsStateWithLifecycle()
     val settings by barqViewModel.systemSettings.collectAsStateWithLifecycle()
     val favorites by barqViewModel.favorites.collectAsStateWithLifecycle()
     val downloads by barqViewModel.downloads.collectAsStateWithLifecycle()
@@ -297,6 +308,9 @@ private fun AuthenticatedBarqApp(
 
     LaunchedEffect(devProfile) {
         barqViewModel.updateIsDeveloper(devProfile != null)
+    }
+    LaunchedEffect(settings.primaryColorHex) {
+        onBrandColorChanged(settings.primaryColorHex)
     }
     LaunchedEffect(userProfile?.notificationPrefs, prefs.notificationPreferences) {
         barqViewModel.hydrateNotificationPrefs(prefs.notificationPreferences)
@@ -420,13 +434,74 @@ private fun AuthenticatedBarqApp(
             return
         }
         OverlayRoute.Legal -> {
-            LegalComplianceScreen(settings = settings, onBack = { overlay = OverlayRoute.None })
+            if (isAdmin) {
+                val adminViewModel: AdminViewModel = viewModel(
+                    key = "admin_$uid",
+                    factory = viewModelFactory {
+                        initializer {
+                            val app = checkNotNull(this[APPLICATION_KEY])
+                            val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                            AdminViewModel(AdminRepository(db), CloudinaryUploader(app))
+                        }
+                    },
+                )
+                val adminPages by adminViewModel.allPages.collectAsStateWithLifecycle()
+                val adminBusy by adminViewModel.busy.collectAsStateWithLifecycle()
+                val adminMessage by adminViewModel.message.collectAsStateWithLifecycle()
+                LegalComplianceScreen(
+                    settings = settings,
+                    pages = storePages,
+                    isAdmin = true,
+                    adminPages = adminPages,
+                    busy = adminBusy,
+                    statusMessage = adminMessage,
+                    onClearStatus = { adminViewModel.clearMessage() },
+                    onSavePage = { draft ->
+                        adminViewModel.saveStorePageFromLegal(
+                            pageId = draft.pageId,
+                            slug = draft.slug,
+                            titleEn = draft.titleEn,
+                            titleUr = draft.titleUr,
+                            summaryEn = draft.summaryEn,
+                            summaryUr = draft.summaryUr,
+                            bodyEn = draft.bodyEn,
+                            bodyUr = draft.bodyUr,
+                            coverImageUrl = draft.coverImageUrl,
+                            externalUrl = draft.externalUrl,
+                            placement = draft.placement,
+                            showInMenu = draft.showInMenu,
+                            sortOrder = draft.sortOrder,
+                            active = draft.active,
+                        )
+                    },
+                    onDeletePage = { slug -> adminViewModel.deleteStorePageFromLegal(slug) },
+                    onSeedDefaults = { adminViewModel.seedDefaultPages() },
+                    onUploadCoverImage = { uri, onUploaded ->
+                        adminViewModel.uploadCatalogImage(uri, "pages", "Page cover", onUploaded)
+                    },
+                    onBack = { overlay = OverlayRoute.None },
+                )
+            } else {
+                LegalComplianceScreen(
+                    settings = settings,
+                    pages = storePages,
+                    onBack = { overlay = OverlayRoute.None },
+                )
+            }
+            return
+        }
+        is OverlayRoute.PageReader -> {
+            StorePageReaderScreen(
+                page = route.page,
+                onBack = { overlay = OverlayRoute.None },
+            )
             return
         }
         OverlayRoute.DeveloperPortal -> {
             DeveloperPortalScreen(
                 viewModel = devViewModel,
                 categories = activeCategories,
+                settings = settings,
                 userEmail = firebaseUser.email ?: "",
                 userName = userProfile?.displayName ?: firebaseUser.displayName ?: "Developer",
                 onBack = { overlay = OverlayRoute.None },
@@ -441,7 +516,7 @@ private fun AuthenticatedBarqApp(
                         initializer {
                             val app = checkNotNull(this[APPLICATION_KEY])
                             val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                            AdminViewModel(AdminRepository(db))
+                            AdminViewModel(AdminRepository(db), CloudinaryUploader(app))
                         }
                     },
                 )
@@ -537,6 +612,8 @@ private fun AuthenticatedBarqApp(
                             },
                             onSeeAllApps = { overlay = OverlayRoute.Search() },
                             onOpenAdminConsole = { overlay = OverlayRoute.AdminConsole },
+                            pages = storePages,
+                            onPageClick = { overlay = OverlayRoute.PageReader(it) },
                         )
                         MainTab.CATEGORIES -> CategoriesScreen(
                             categoriesState = categoriesState,

@@ -65,6 +65,20 @@ service cloud.firestore {
       return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
     }
 
+    function optHttpsUrl(data, key, maxLen) {
+      return !(key in data) ||
+        data[key] == '' ||
+        (data[key] is string &&
+         data[key].size() <= maxLen &&
+         data[key].matches('^https://.*'));
+    }
+
+    function optHexColor(data, key) {
+      return !(key in data) ||
+        data[key] == '' ||
+        (data[key] is string && data[key].matches('^#[0-9a-fA-F]{6}$'));
+    }
+
     function isOwnedApkPath(data, uid) {
       return !('apkStoragePath' in data) ||
         data.apkStoragePath == '' ||
@@ -118,8 +132,82 @@ service cloud.firestore {
         data.status in ['pending', 'approved', 'rejected', 'suspended'] &&
         (!('accountStatus' in data) || data.accountStatus in ['pending', 'approved', 'rejected', 'suspended']) &&
         optStr(data, 'rejectionReason', 500) &&
+        (!('paymentStatus' in data) || data.paymentStatus in ['unpaid', 'pending_verification', 'verified', 'rejected', 'not_required']) &&
+        (!('paymentAmount' in data) || (data.paymentAmount is number && data.paymentAmount >= 0 && data.paymentAmount <= 10000000)) &&
+        optStr(data, 'paymentCurrency', 12) &&
+        (!('paymentMethod' in data) || data.paymentMethod in ['', 'bank_transfer', 'jazzcash', 'easypaisa', 'card', 'payment_code', 'other']) &&
+        optStr(data, 'paymentReference', 120) &&
+        optStr(data, 'paymentCodeUsed', 32) &&
+        optHttpsUrl(data, 'paymentProofUrl', 1000) &&
+        optStr(data, 'paymentRejectionReason', 500) &&
+        (!('paymentSubmittedAt' in data) || isValidTimestamp(data.paymentSubmittedAt)) &&
+        (!('paymentVerifiedAt' in data) || isValidTimestamp(data.paymentVerifiedAt)) &&
+        optStr(data, 'paymentVerifiedBy', 128) &&
+        (!('feeExempt' in data) || data.feeExempt is bool) &&
+        (!('freeAppLimitOverride' in data) || (data.freeAppLimitOverride is int && data.freeAppLimitOverride >= -1 && data.freeAppLimitOverride <= 1000)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
+    }
+
+    function isPaymentCodeEligibleForUser(codeData) {
+      return codeData.status == 'active' &&
+        (!('assignedEmail' in codeData) ||
+         codeData.assignedEmail == '' ||
+         ('email' in request.auth.token &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() == codeData.assignedEmail)) &&
+        (!('expiresAt' in codeData) || codeData.expiresAt == null || request.time < codeData.expiresAt);
+    }
+
+    function isValidPaymentCode(data, codeId) {
+      return data.code is string && data.code == codeId &&
+        codeId.matches('^[A-Z0-9-]{8,32}$') &&
+        data.status in ['active', 'used', 'revoked'] &&
+        optStr(data, 'label', 120) &&
+        data.amount is number && data.amount >= 0 && data.amount <= 10000000 &&
+        data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 12 &&
+        data.feeExempt is bool &&
+        data.freeAppLimit is int && data.freeAppLimit >= -1 && data.freeAppLimit <= 1000 &&
+        data.autoApproveDeveloper is bool &&
+        optStr(data, 'assignedEmail', 200) &&
+        data.createdBy is string && data.createdBy.size() <= 128 &&
+        isValidTimestamp(data.createdAt) &&
+        (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp) &&
+        optStr(data, 'usedBy', 128) &&
+        optStr(data, 'usedByEmail', 200) &&
+        (!('usedAt' in data) || data.usedAt == null || isValidTimestamp(data.usedAt));
+    }
+
+    function isCodeAutoApprove(code) {
+      return code is string &&
+        code.matches('^[A-Z0-9-]{8,32}$') &&
+        exists(/databases/$(database)/documents/payment_codes/$(code)) &&
+        get(/databases/$(database)/documents/payment_codes/$(code)).data.autoApproveDeveloper == true;
+    }
+
+    function checkPaymentCodeRedemption(data, code, uid) {
+      let codePath = /databases/$(database)/documents/payment_codes/$(code);
+      let before = get(codePath).data;
+      let after = getAfter(codePath).data;
+      return exists(codePath) &&
+        existsAfter(codePath) &&
+        isPaymentCodeEligibleForUser(before) &&
+        after.status == 'used' &&
+        after.usedBy == uid &&
+        data.paymentStatus == 'verified' &&
+        data.paymentMethod == 'payment_code' &&
+        data.paymentReference == code &&
+        (!('paymentAmount' in data) || data.paymentAmount == before.amount) &&
+        (!('paymentCurrency' in data) || data.paymentCurrency == before.currency) &&
+        (!('feeExempt' in data) || data.feeExempt == before.feeExempt) &&
+        (!('freeAppLimitOverride' in data) || data.freeAppLimitOverride == before.freeAppLimit);
+    }
+
+    function isValidPaymentCodeRedemption(data, uid) {
+      return ('paymentCodeUsed' in data) &&
+        data.paymentCodeUsed is string &&
+        data.paymentCodeUsed.matches('^[A-Z0-9-]{8,32}$') &&
+        checkPaymentCodeRedemption(data, data.paymentCodeUsed, uid);
     }
 
     function isValidAdminUser(data) {
@@ -155,11 +243,33 @@ service cloud.firestore {
         data.titleUr is string && data.titleUr.size() >= 1 && data.titleUr.size() <= 120 &&
         data.subtitleEn is string && data.subtitleEn.size() <= 200 &&
         data.subtitleUr is string && data.subtitleUr.size() <= 200 &&
-        optStr(data, 'imageUrl', 1000) &&
+        optHttpsUrl(data, 'imageUrl', 1000) &&
         data.artworkKey is string && data.artworkKey.size() >= 1 && data.artworkKey.size() <= 40 &&
-        data.destinationType in ['app', 'category', 'none'] &&
-        optStr(data, 'destinationId', 128) &&
+        data.destinationType in ['app', 'category', 'url', 'none'] &&
+        optStr(data, 'destinationId', 500) &&
+        (data.destinationType != 'url' || !('destinationId' in data) || data.destinationId == '' || data.destinationId.matches('^https://.*')) &&
+        optStr(data, 'startsAt', 40) &&
+        optStr(data, 'endsAt', 40) &&
         data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 500 &&
+        data.active is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStorePage(data, pageId) {
+      return data.slug is string && data.slug == pageId &&
+        pageId.matches('^[a-z0-9-]{2,80}$') &&
+        data.titleEn is string && data.titleEn.size() >= 1 && data.titleEn.size() <= 120 &&
+        optStr(data, 'titleUr', 120) &&
+        optStr(data, 'summaryEn', 300) &&
+        optStr(data, 'summaryUr', 300) &&
+        optStr(data, 'bodyEn', 15000) &&
+        optStr(data, 'bodyUr', 15000) &&
+        optHttpsUrl(data, 'coverImageUrl', 1000) &&
+        optHttpsUrl(data, 'externalUrl', 1000) &&
+        data.placement in ['legal', 'footer', 'home', 'developer', 'all'] &&
+        data.showInMenu is bool &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
         data.active is bool &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -350,6 +460,22 @@ service cloud.firestore {
         data.registrationsOpen is bool &&
         data.downloadsEnabled is bool &&
         data.defaultLanguage in ['en', 'ur'] &&
+        optHttpsUrl(data, 'storeLogoUrl', 1000) &&
+        optHttpsUrl(data, 'storeFaviconUrl', 1000) &&
+        optHexColor(data, 'primaryColorHex') &&
+        optStr(data, 'storeTaglineEn', 140) &&
+        optStr(data, 'storeTaglineUr', 140) &&
+        optStr(data, 'footerText', 200) &&
+        optStr(data, 'supportWhatsapp', 40) &&
+        optHttpsUrl(data, 'websiteUrl', 500) &&
+        (!('developerFeeEnabled' in data) || data.developerFeeEnabled is bool) &&
+        (!('developerFeeAmount' in data) || (data.developerFeeAmount is number && data.developerFeeAmount >= 0 && data.developerFeeAmount <= 10000000)) &&
+        optStr(data, 'developerFeeCurrency', 12) &&
+        optStr(data, 'developerFeeAccountTitle', 120) &&
+        optStr(data, 'developerFeeAccountNumber', 120) &&
+        optStr(data, 'developerFeeInstructions', 1000) &&
+        (!('freeAppModeEnabled' in data) || data.freeAppModeEnabled is bool) &&
+        (!('defaultFreeAppLimit' in data) || (data.defaultFreeAppLimit is int && data.defaultFreeAppLimit >= 0 && data.defaultFreeAppLimit <= 1000)) &&
         isValidTimestamp(data.updatedAt);
     }
 
@@ -404,28 +530,82 @@ service cloud.firestore {
       }
     }
 
-    // 2. developers (PII isolated; new developer accounts MUST start as pending)
+    // 2. developers (PII isolated; new developer accounts start as pending unless atomically redeeming a valid Super Admin payment code)
     match /developers/{developerId} {
       allow get: if isValidId(developerId) && (isOwner(developerId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(developerId) && isOwner(developerId) &&
         isValidDeveloper(incoming()) &&
         incoming().developerId == request.auth.uid &&
-        incoming().status == 'pending' &&
-        (!('accountStatus' in incoming()) || incoming().accountStatus == 'pending') &&
+        !('paymentRejectionReason' in incoming()) &&
         incoming().keys().hasAll(['developerId', 'fullName', 'developerName', 'email', 'country', 'description', 'status', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['developerId', 'fullName', 'developerName', 'email', 'mobileNumber', 'country', 'description', 'website', 'profileImageUrl', 'status', 'accountStatus', 'rejectionReason', 'createdAt', 'updatedAt']);
+        (
+          (incoming().status == 'pending' &&
+            (!('accountStatus' in incoming()) || incoming().accountStatus == 'pending') &&
+            (!('paymentStatus' in incoming()) || incoming().paymentStatus in ['unpaid', 'pending_verification', 'not_required']) &&
+            !('paymentCodeUsed' in incoming()) &&
+            !('feeExempt' in incoming()) &&
+            !('freeAppLimitOverride' in incoming()) &&
+            !('paymentVerifiedAt' in incoming()) &&
+            !('paymentVerifiedBy' in incoming()) &&
+            incoming().keys().hasOnly([
+              'developerId', 'fullName', 'developerName', 'email', 'mobileNumber', 'country',
+              'description', 'website', 'profileImageUrl', 'status', 'accountStatus',
+              'rejectionReason', 'paymentStatus', 'paymentAmount', 'paymentCurrency',
+              'paymentMethod', 'paymentReference', 'paymentProofUrl', 'paymentSubmittedAt',
+              'createdAt', 'updatedAt'
+            ])) ||
+          (isValidPaymentCodeRedemption(incoming(), request.auth.uid) &&
+            (incoming().status == 'pending' ||
+              (incoming().status == 'approved' && isCodeAutoApprove(incoming().paymentCodeUsed))) &&
+            (!('accountStatus' in incoming()) || incoming().accountStatus == incoming().status) &&
+            incoming().keys().hasOnly([
+              'developerId', 'fullName', 'developerName', 'email', 'mobileNumber', 'country',
+              'description', 'website', 'profileImageUrl', 'status', 'accountStatus',
+              'rejectionReason', 'paymentStatus', 'paymentAmount', 'paymentCurrency',
+              'paymentMethod', 'paymentReference', 'paymentCodeUsed', 'paymentProofUrl',
+              'paymentSubmittedAt', 'paymentVerifiedAt', 'paymentVerifiedBy',
+              'feeExempt', 'freeAppLimitOverride', 'createdAt', 'updatedAt'
+            ]))
+        );
       allow update: if isValidId(developerId) && isSignedIn() && isValidDeveloper(incoming()) && (
         (isOwner(developerId) &&
           incoming().developerId == existing().developerId &&
           incoming().status == existing().status &&
           (!('accountStatus' in incoming()) || incoming().accountStatus == existing().status) &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'developerName', 'mobileNumber', 'country', 'description', 'website', 'profileImageUrl', 'updatedAt'])) ||
+          (!('paymentStatus' in incoming().diff(existing()).affectedKeys()) ||
+            (incoming().paymentStatus == 'pending_verification' &&
+             (!('paymentStatus' in existing()) || existing().paymentStatus != 'verified'))) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'developerName', 'mobileNumber', 'country', 'description',
+            'website', 'profileImageUrl', 'paymentStatus', 'paymentAmount',
+            'paymentCurrency', 'paymentMethod', 'paymentReference', 'paymentProofUrl',
+            'paymentSubmittedAt', 'updatedAt'
+          ])) ||
+        (isOwner(developerId) &&
+          incoming().developerId == existing().developerId &&
+          incoming().createdAt == existing().createdAt &&
+          (!('paymentStatus' in existing()) || existing().paymentStatus != 'verified') &&
+          isValidPaymentCodeRedemption(incoming(), request.auth.uid) &&
+          (incoming().status == existing().status ||
+            (incoming().status == 'approved' && isCodeAutoApprove(incoming().paymentCodeUsed))) &&
+          (!('accountStatus' in incoming()) || incoming().accountStatus == incoming().status) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'developerName', 'mobileNumber', 'country', 'description',
+            'website', 'profileImageUrl', 'status', 'accountStatus',
+            'paymentStatus', 'paymentAmount', 'paymentCurrency', 'paymentMethod',
+            'paymentReference', 'paymentCodeUsed', 'paymentVerifiedAt', 'paymentVerifiedBy',
+            'paymentRejectionReason', 'feeExempt', 'freeAppLimitOverride', 'updatedAt'
+          ])) ||
         (isAdmin() &&
           incoming().developerId == existing().developerId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'accountStatus', 'rejectionReason', 'updatedAt']))
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'accountStatus', 'rejectionReason',
+            'paymentStatus', 'paymentRejectionReason', 'paymentVerifiedAt', 'paymentVerifiedBy',
+            'feeExempt', 'freeAppLimitOverride', 'updatedAt'
+          ]))
       );
       allow delete: if isValidId(developerId) && isSuperAdmin();
     }
@@ -474,10 +654,10 @@ service cloud.firestore {
       allow list: if isSignedIn() && (resource.data.active == true || isAdmin());
       allow create: if isValidId(bannerId) && isAdmin() && isValidBanner(incoming()) &&
         incoming().keys().hasAll(['titleEn', 'titleUr', 'subtitleEn', 'subtitleUr', 'artworkKey', 'destinationType', 'sortOrder', 'active', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['titleEn', 'titleUr', 'subtitleEn', 'subtitleUr', 'imageUrl', 'artworkKey', 'destinationType', 'destinationId', 'sortOrder', 'active', 'createdAt', 'updatedAt']);
+        incoming().keys().hasOnly(['titleEn', 'titleUr', 'subtitleEn', 'subtitleUr', 'imageUrl', 'artworkKey', 'destinationType', 'destinationId', 'startsAt', 'endsAt', 'sortOrder', 'active', 'createdAt', 'updatedAt']);
       allow update: if isValidId(bannerId) && isAdmin() && isValidBanner(incoming()) &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['titleEn', 'titleUr', 'subtitleEn', 'subtitleUr', 'imageUrl', 'artworkKey', 'destinationType', 'destinationId', 'sortOrder', 'active', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['titleEn', 'titleUr', 'subtitleEn', 'subtitleUr', 'imageUrl', 'artworkKey', 'destinationType', 'destinationId', 'startsAt', 'endsAt', 'sortOrder', 'active', 'updatedAt']);
       allow delete: if isValidId(bannerId) && isAdmin();
     }
 
@@ -717,13 +897,22 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // 17. system_settings (bootstrap_lock stays strictly admin-only)
+    // 17. system_settings (global branding/fee readable for login/register UI; bootstrap_lock stays strictly admin-only)
     match /system_settings/{settingId} {
-      allow get: if isValidId(settingId) && isSignedIn() && (settingId != 'bootstrap_lock' || isAdmin());
+      allow get: if isValidId(settingId) && (settingId == 'global' || (isSignedIn() && settingId != 'bootstrap_lock') || isAdmin());
       allow list: if isAdmin();
       allow create, update: if isValidId(settingId) && isAdmin() && isValidSystemSettings(incoming()) &&
         incoming().keys().hasAll(['storeName', 'storeDescription', 'contactEmail', 'privacyPolicyUrl', 'termsUrl', 'maintenanceMode', 'registrationsOpen', 'downloadsEnabled', 'defaultLanguage', 'updatedAt']) &&
-        incoming().keys().hasOnly(['storeName', 'storeDescription', 'contactEmail', 'privacyPolicyUrl', 'termsUrl', 'maintenanceMode', 'registrationsOpen', 'downloadsEnabled', 'defaultLanguage', 'updatedAt']);
+        incoming().keys().hasOnly([
+          'storeName', 'storeDescription', 'contactEmail', 'privacyPolicyUrl', 'termsUrl',
+          'maintenanceMode', 'registrationsOpen', 'downloadsEnabled', 'defaultLanguage',
+          'storeLogoUrl', 'storeFaviconUrl', 'primaryColorHex', 'storeTaglineEn', 'storeTaglineUr',
+          'footerText', 'supportWhatsapp', 'websiteUrl',
+          'developerFeeEnabled', 'developerFeeAmount', 'developerFeeCurrency',
+          'developerFeeAccountTitle', 'developerFeeAccountNumber', 'developerFeeInstructions',
+          'freeAppModeEnabled', 'defaultFreeAppLimit',
+          'updatedAt'
+        ]);
       allow delete: if false;
     }
 
@@ -749,6 +938,74 @@ service cloud.firestore {
     // 21. rate_limits (Strictly server-only sliding-window counters)
     match /rate_limits/{limitKey} {
       allow read, write: if false;
+    }
+
+    // 22. payment_codes (Super Admin generates unique single-use codes; list is admin-only; eligible signed-in user can get/redeem atomically)
+    match /payment_codes/{code} {
+      allow get: if isValidId(code) && isSignedIn() && (
+        isAdmin() || isPaymentCodeEligibleForUser(existing())
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(code) && isAdmin() &&
+        isValidPaymentCode(incoming(), code) &&
+        incoming().status == 'active' &&
+        incoming().createdBy == request.auth.uid &&
+        !('usedBy' in incoming()) &&
+        !('usedAt' in incoming()) &&
+        incoming().keys().hasAll([
+          'code', 'status', 'amount', 'currency', 'feeExempt',
+          'freeAppLimit', 'autoApproveDeveloper', 'createdBy', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'code', 'status', 'label', 'amount', 'currency', 'feeExempt',
+          'freeAppLimit', 'autoApproveDeveloper', 'assignedEmail',
+          'createdBy', 'createdAt', 'expiresAt'
+        ]);
+      allow update: if isValidId(code) && isSignedIn() && isValidPaymentCode(incoming(), code) && (
+        (isAdmin() &&
+          incoming().code == existing().code &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'label', 'assignedEmail', 'expiresAt'
+          ])) ||
+        (isPaymentCodeEligibleForUser(existing()) &&
+          incoming().status == 'used' &&
+          incoming().usedBy == request.auth.uid &&
+          (!('usedByEmail' in incoming()) || incoming().usedByEmail == '' ||
+            ('email' in request.auth.token &&
+             request.auth.token.email is string &&
+             incoming().usedByEmail == request.auth.token.email.lower())) &&
+          isValidTimestamp(incoming().usedAt) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'usedBy', 'usedByEmail', 'usedAt'
+          ]))
+      );
+      allow delete: if isValidId(code) && isAdmin();
+    }
+
+    // 23. store_pages (CMS pages: About, Privacy, Terms, FAQ, custom pages — public read for active, strict admin CRUD)
+    match /store_pages/{pageId} {
+      allow get: if isValidId(pageId) && (resource == null || resource.data.active == true || isAdmin());
+      allow list: if resource.data.active == true || isAdmin();
+      allow create: if isValidId(pageId) && isAdmin() && isValidStorePage(incoming(), pageId) &&
+        incoming().keys().hasAll(['slug', 'titleEn', 'placement', 'showInMenu', 'sortOrder', 'active', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'slug', 'titleEn', 'titleUr', 'summaryEn', 'summaryUr',
+          'bodyEn', 'bodyUr', 'coverImageUrl', 'externalUrl',
+          'placement', 'showInMenu', 'sortOrder', 'active',
+          'createdAt', 'updatedAt'
+        ]);
+      allow update: if isValidId(pageId) && isAdmin() && isValidStorePage(incoming(), pageId) &&
+        incoming().slug == existing().slug &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'titleEn', 'titleUr', 'summaryEn', 'summaryUr',
+          'bodyEn', 'bodyUr', 'coverImageUrl', 'externalUrl',
+          'placement', 'showInMenu', 'sortOrder', 'active',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(pageId) && isAdmin();
     }
   }
 }

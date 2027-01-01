@@ -23,9 +23,11 @@ import type {
   NavSection,
   NotificationCampaignRecord,
   NotificationRecord,
+  PaymentCodeRecord,
   ReportRecord,
   ReviewRecord,
   SecurityScanRecord,
+  StorePageRecord,
   SystemSettingsRecord,
   UserRecord,
 } from "./types";
@@ -53,6 +55,7 @@ import {
   SecurityLogsView,
   SystemSettingsView,
 } from "./views/AdminSystemViews";
+import { PagesView } from "./views/PagesView";
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -76,6 +79,7 @@ export function App() {
   const [admins, setAdmins] = useState<AdminUserRecord[]>([]);
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
   const [banners, setBanners] = useState<BannerRecord[]>([]);
+  const [pages, setPages] = useState<StorePageRecord[]>([]);
   const [reviews, setReviews] = useState<ReviewRecord[]>([]);
   const [reports, setReports] = useState<ReportRecord[]>([]);
   const [downloads, setDownloads] = useState<DownloadRecord[]>([]);
@@ -84,6 +88,7 @@ export function App() {
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
   const [approvalHistory, setApprovalHistory] = useState<ApprovalHistoryRecord[]>([]);
   const [securityScans, setSecurityScans] = useState<SecurityScanRecord[]>([]);
+  const [paymentCodes, setPaymentCodes] = useState<PaymentCodeRecord[]>([]);
   const [settings, setSettings] = useState<SystemSettingsRecord | null>(null);
 
   const [confirmState, setConfirmState] = useState<ConfirmDialogState | null>(null);
@@ -105,6 +110,46 @@ export function App() {
       // ignore storage errors
     }
   }, [darkMode]);
+
+  useEffect(() => {
+    if (!db) return;
+    return onSnapshot(
+      doc(db, "system_settings", "global"),
+      (s) =>
+        setSettings(
+          s.exists() ? (s.data() as SystemSettingsRecord) : null
+        ),
+      () => {
+        // Ignore pre-auth error if rules have not been redeployed yet
+      }
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!settings) return;
+    if (settings.storeName) {
+      document.title = `${settings.storeName} — Super Admin`;
+    }
+    if (
+      settings.primaryColorHex &&
+      /^#[0-9a-fA-F]{6}$/.test(settings.primaryColorHex)
+    ) {
+      document.documentElement.style.setProperty(
+        "--barq-brand",
+        settings.primaryColorHex
+      );
+    }
+    const rawIcon = (settings.storeFaviconUrl || settings.storeLogoUrl || "").trim();
+    if (rawIcon.startsWith("https://")) {
+      const fav = document.getElementById("dynamic-favicon") as HTMLLinkElement | null;
+      if (fav) {
+        fav.removeAttribute("type");
+        fav.href = rawIcon;
+      }
+      const apple = document.getElementById("dynamic-apple-icon") as HTMLLinkElement | null;
+      if (apple) apple.href = rawIcon;
+    }
+  }, [settings]);
 
   // Auth & admin role verification
   useEffect(() => {
@@ -244,6 +289,14 @@ export function App() {
         onErr("banners")
       ),
       onSnapshot(
+        collection(db, "store_pages"),
+        (s) =>
+          setPages(
+            s.docs.map((d) => ({ id: d.id, ...d.data() }) as StorePageRecord)
+          ),
+        onErr("store_pages")
+      ),
+      onSnapshot(
         collection(db, "app_reviews"),
         (s) =>
           setReviews(
@@ -320,12 +373,14 @@ export function App() {
         onErr("security_scans")
       ),
       onSnapshot(
-        doc(db, "system_settings", "global"),
+        query(collection(db, "payment_codes"), orderBy("createdAt", "desc"), limit(300)),
         (s) =>
-          setSettings(
-            s.exists() ? (s.data() as SystemSettingsRecord) : null
+          setPaymentCodes(
+            s.docs.map(
+              (d) => ({ id: d.id, ...d.data() }) as PaymentCodeRecord
+            )
           ),
-        onErr("system_settings")
+        onErr("payment_codes")
       ),
     ];
 
@@ -354,7 +409,7 @@ export function App() {
   }
 
   if (!isFirebaseConfigured || !user) {
-    return <AuthGate errorBanner={authError} />;
+    return <AuthGate errorBanner={authError} settings={settings} />;
   }
 
   const handleLogout = async () => {
@@ -463,6 +518,8 @@ export function App() {
           <DevelopersView
             developers={developers}
             apps={apps}
+            paymentCodes={paymentCodes}
+            settings={settings}
             onConfirm={setConfirmState}
             onToast={addToast}
           />
@@ -489,6 +546,14 @@ export function App() {
         return (
           <BannersView
             banners={banners}
+            onConfirm={setConfirmState}
+            onToast={addToast}
+          />
+        );
+      case "pages":
+        return (
+          <PagesView
+            pages={pages}
             onConfirm={setConfirmState}
             onToast={addToast}
           />
@@ -564,6 +629,7 @@ export function App() {
         adminEmail={user.email || user.uid}
         adminLevel={adminLevel}
         badges={badges}
+        settings={settings}
       >
         {renderSection()}
       </SidebarLayout>

@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   getDoc,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -120,6 +121,20 @@ function normalizeOptionalHttpsUrl(raw?: string): string {
   }
 }
 
+export function normalizePaymentCode(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, "");
+}
+
+function mapCodeError(err: unknown): Error {
+  const code = extractFirebaseCode(err).toLowerCase();
+  if (code.includes("permission-denied")) {
+    return new Error(
+      "Invalid, already used, expired, or email-locked payment code. Please check with Super Admin."
+    );
+  }
+  return err instanceof Error ? err : new Error("Could not verify payment code.");
+}
+
 export const developerApi = {
   registerDeveloper: (payload: {
     fullName: string;
@@ -129,6 +144,12 @@ export const developerApi = {
     description: string;
     website?: string;
     profileImageUrl?: string;
+    paymentMethod?: string;
+    paymentReference?: string;
+    paymentProofUrl?: string;
+    paymentAmount?: number;
+    paymentCurrency?: string;
+    paymentCode?: string;
   }) =>
     call("registerDeveloper", payload, async () => {
       const { user, db: firestore } = requireAuthAndDb();
@@ -143,11 +164,136 @@ export const developerApi = {
 
       const website = normalizeOptionalHttpsUrl(payload.website).slice(0, 500);
       const profileImageUrl = normalizeOptionalHttpsUrl(payload.profileImageUrl);
+      const allowedMethods = ["", "bank_transfer", "jazzcash", "easypaisa", "card", "other"];
+      const paymentMethod = allowedMethods.includes(payload.paymentMethod || "")
+        ? (payload.paymentMethod || "")
+        : "other";
+      const paymentReference = (payload.paymentReference || "").trim().slice(0, 120);
+      const paymentProofUrl = normalizeOptionalHttpsUrl(payload.paymentProofUrl);
+      const paymentAmount = Math.min(10000000, Math.max(0, Number(payload.paymentAmount) || 0));
+      const paymentCurrency = (payload.paymentCurrency || "PKR").trim().slice(0, 12) || "PKR";
+      const hasPaymentProof = Boolean(paymentReference || paymentProofUrl);
+      const cleanCode = normalizePaymentCode(payload.paymentCode || "");
+
       const devRef = doc(firestore, "developers", user.uid);
+
+      if (cleanCode) {
+        if (!/^[A-Z0-9-]{8,32}$/.test(cleanCode)) {
+          throw new Error("Payment code format is invalid (expected e.g. BARQ-XXXX-XXXX-XXXX).");
+        }
+        const codeRef = doc(firestore, "payment_codes", cleanCode);
+        const userEmailLower = (user.email || "").trim().toLowerCase().slice(0, 200);
+        try {
+          let autoApproved = false;
+          await runTransaction(firestore, async (tx) => {
+            const codeSnap = await tx.get(codeRef);
+            const devSnap = await tx.get(devRef);
+            if (!codeSnap.exists()) {
+              throw new Error("Invalid or unavailable payment code.");
+            }
+            const codeData = codeSnap.data();
+            if (codeData.status !== "active") {
+              throw new Error("This payment code has already been used or revoked.");
+            }
+            const assignedEmail = String(codeData.assignedEmail || "").trim().toLowerCase();
+            if (assignedEmail && assignedEmail !== userEmailLower) {
+              throw new Error("This payment code is locked to a different email address.");
+            }
+            if (
+              codeData.expiresAt &&
+              typeof codeData.expiresAt.toMillis === "function" &&
+              Date.now() >= codeData.expiresAt.toMillis()
+            ) {
+              throw new Error("This payment code has expired.");
+            }
+
+            autoApproved = Boolean(codeData.autoApproveDeveloper);
+            const codeAmount = Math.min(10000000, Math.max(0, Number(codeData.amount) || 0));
+            const codeCurrency = String(codeData.currency || "PKR").slice(0, 12);
+            const codeFeeExempt = Boolean(codeData.feeExempt);
+            const codeFreeLimit =
+              typeof codeData.freeAppLimit === "number" ? codeData.freeAppLimit : -1;
+
+            tx.update(codeRef, {
+              status: "used",
+              usedBy: user.uid,
+              usedByEmail: userEmailLower,
+              usedAt: serverTimestamp(),
+            });
+
+            if (devSnap.exists()) {
+              const existingDev = devSnap.data();
+              if (existingDev.paymentStatus === "verified") {
+                throw new Error("Payment is already verified for this account.");
+              }
+              const nextStatus = autoApproved
+                ? "approved"
+                : String(existingDev.status || "pending");
+              tx.update(devRef, {
+                fullName,
+                developerName,
+                mobileNumber: (payload.mobileNumber || "").trim().slice(0, 40),
+                country,
+                description,
+                website,
+                profileImageUrl,
+                status: nextStatus,
+                accountStatus: nextStatus,
+                paymentStatus: "verified",
+                paymentMethod: "payment_code",
+                paymentReference: cleanCode,
+                paymentCodeUsed: cleanCode,
+                paymentAmount: codeAmount,
+                paymentCurrency: codeCurrency,
+                paymentRejectionReason: "",
+                paymentVerifiedAt: serverTimestamp(),
+                paymentVerifiedBy: "payment_code",
+                feeExempt: codeFeeExempt,
+                freeAppLimitOverride: codeFreeLimit,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              const email =
+                (user.email || "").trim().slice(0, 200) ||
+                `${user.uid}@barq.local`.slice(0, 200);
+              const nextStatus = autoApproved ? "approved" : "pending";
+              tx.set(devRef, {
+                developerId: user.uid,
+                fullName,
+                developerName,
+                email,
+                mobileNumber: (payload.mobileNumber || "").trim().slice(0, 40),
+                country,
+                description,
+                website,
+                profileImageUrl,
+                status: nextStatus,
+                accountStatus: nextStatus,
+                paymentStatus: "verified",
+                paymentMethod: "payment_code",
+                paymentReference: cleanCode,
+                paymentCodeUsed: cleanCode,
+                paymentAmount: codeAmount,
+                paymentCurrency: codeCurrency,
+                paymentVerifiedAt: serverTimestamp(),
+                paymentVerifiedBy: "payment_code",
+                feeExempt: codeFeeExempt,
+                freeAppLimitOverride: codeFreeLimit,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          });
+          return { success: true, autoApproved, codeUsed: cleanCode };
+        } catch (err) {
+          throw mapCodeError(err);
+        }
+      }
+
       const snap = await getDoc(devRef);
 
       if (snap.exists()) {
-        await updateDoc(devRef, {
+        const updatePayload: Record<string, unknown> = {
           fullName,
           developerName,
           mobileNumber: (payload.mobileNumber || "").trim().slice(0, 40),
@@ -156,12 +302,22 @@ export const developerApi = {
           website,
           profileImageUrl,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (hasPaymentProof && snap.data()?.paymentStatus !== "verified") {
+          updatePayload.paymentStatus = "pending_verification";
+          updatePayload.paymentMethod = paymentMethod;
+          updatePayload.paymentReference = paymentReference;
+          updatePayload.paymentProofUrl = paymentProofUrl;
+          updatePayload.paymentAmount = paymentAmount;
+          updatePayload.paymentCurrency = paymentCurrency;
+          updatePayload.paymentSubmittedAt = serverTimestamp();
+        }
+        await updateDoc(devRef, updatePayload);
       } else {
         const email =
           (user.email || "").trim().slice(0, 200) ||
           `${user.uid}@barq.local`.slice(0, 200);
-        await setDoc(devRef, {
+        const createPayload: Record<string, unknown> = {
           developerId: user.uid,
           fullName,
           developerName,
@@ -173,10 +329,141 @@ export const developerApi = {
           profileImageUrl,
           status: "pending",
           accountStatus: "pending",
+          paymentStatus: hasPaymentProof ? "pending_verification" : "unpaid",
+          paymentAmount,
+          paymentCurrency,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (hasPaymentProof) {
+          createPayload.paymentMethod = paymentMethod;
+          createPayload.paymentReference = paymentReference;
+          createPayload.paymentProofUrl = paymentProofUrl;
+          createPayload.paymentSubmittedAt = serverTimestamp();
+        }
+        await setDoc(devRef, createPayload);
       }
+      return { success: true };
+    }),
+
+  redeemPaymentCode: async (
+    rawCode: string
+  ): Promise<{ success: boolean; autoApproved: boolean; codeUsed: string }> => {
+    const { user, db: firestore } = requireAuthAndDb();
+    const cleanCode = normalizePaymentCode(rawCode);
+    if (!/^[A-Z0-9-]{8,32}$/.test(cleanCode)) {
+      throw new Error(
+        "Please enter a valid payment code (e.g. BARQ-XXXX-XXXX-XXXX)."
+      );
+    }
+    const codeRef = doc(firestore, "payment_codes", cleanCode);
+    const devRef = doc(firestore, "developers", user.uid);
+    const userEmailLower = (user.email || "").trim().toLowerCase().slice(0, 200);
+    let autoApproved = false;
+
+    try {
+      await runTransaction(firestore, async (tx) => {
+        const codeSnap = await tx.get(codeRef);
+        const devSnap = await tx.get(devRef);
+        if (!devSnap.exists()) {
+          throw new Error("Complete your developer profile first.");
+        }
+        const devData = devSnap.data();
+        if (devData.paymentStatus === "verified") {
+          throw new Error("Payment is already verified for this account.");
+        }
+        if (!codeSnap.exists()) {
+          throw new Error("Invalid or unavailable payment code.");
+        }
+        const codeData = codeSnap.data();
+        if (codeData.status !== "active") {
+          throw new Error("This payment code has already been used or revoked.");
+        }
+        const assignedEmail = String(codeData.assignedEmail || "").trim().toLowerCase();
+        if (assignedEmail && assignedEmail !== userEmailLower) {
+          throw new Error("This payment code is locked to a different email address.");
+        }
+        if (
+          codeData.expiresAt &&
+          typeof codeData.expiresAt.toMillis === "function" &&
+          Date.now() >= codeData.expiresAt.toMillis()
+        ) {
+          throw new Error("This payment code has expired.");
+        }
+
+        autoApproved = Boolean(codeData.autoApproveDeveloper);
+        const nextStatus = autoApproved
+          ? "approved"
+          : String(devData.status || "pending");
+        const codeAmount = Math.min(10000000, Math.max(0, Number(codeData.amount) || 0));
+        const codeCurrency = String(codeData.currency || "PKR").slice(0, 12);
+
+        tx.update(codeRef, {
+          status: "used",
+          usedBy: user.uid,
+          usedByEmail: userEmailLower,
+          usedAt: serverTimestamp(),
+        });
+        tx.update(devRef, {
+          status: nextStatus,
+          accountStatus: nextStatus,
+          paymentStatus: "verified",
+          paymentMethod: "payment_code",
+          paymentReference: cleanCode,
+          paymentCodeUsed: cleanCode,
+          paymentAmount: codeAmount,
+          paymentCurrency: codeCurrency,
+          paymentRejectionReason: "",
+          paymentVerifiedAt: serverTimestamp(),
+          paymentVerifiedBy: "payment_code",
+          feeExempt: Boolean(codeData.feeExempt),
+          freeAppLimitOverride:
+            typeof codeData.freeAppLimit === "number" ? codeData.freeAppLimit : -1,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      return { success: true, autoApproved, codeUsed: cleanCode };
+    } catch (err) {
+      throw mapCodeError(err);
+    }
+  },
+
+  submitDeveloperPaymentProof: (payload: {
+    method: string;
+    reference: string;
+    proofUrl?: string;
+    amount: number;
+    currency: string;
+  }) =>
+    call("submitDeveloperPaymentProof", payload, async () => {
+      const { user, db: firestore } = requireAuthAndDb();
+      const allowedMethods = ["bank_transfer", "jazzcash", "easypaisa", "card", "other"];
+      const method = allowedMethods.includes(payload.method) ? payload.method : "other";
+      const reference = payload.reference.trim().slice(0, 120);
+      const proofUrl = normalizeOptionalHttpsUrl(payload.proofUrl);
+      if (!reference && !proofUrl) {
+        throw new Error("Please enter a transaction reference ID or upload a payment receipt.");
+      }
+      const amount = Math.min(10000000, Math.max(0, Number(payload.amount) || 0));
+      const currency = (payload.currency || "PKR").trim().slice(0, 12) || "PKR";
+      const devRef = doc(firestore, "developers", user.uid);
+      const snap = await getDoc(devRef);
+      if (!snap.exists()) {
+        throw new Error("Developer profile not found.");
+      }
+      if (snap.data()?.paymentStatus === "verified") {
+        throw new Error("Payment is already verified for this account.");
+      }
+      await updateDoc(devRef, {
+        paymentStatus: "pending_verification",
+        paymentMethod: method,
+        paymentReference: reference,
+        paymentProofUrl: proofUrl,
+        paymentAmount: amount,
+        paymentCurrency: currency,
+        paymentSubmittedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
       return { success: true };
     }),
 
@@ -549,7 +836,7 @@ const CLOUDINARY_IMAGE_UPLOAD_URL = `https://api.cloudinary.com/v1_1/${CLOUDINAR
 
 export async function uploadDeveloperImage(params: {
   uid: string;
-  kind: "avatar" | "icon" | "screenshot";
+  kind: "avatar" | "icon" | "screenshot" | "payment";
   appFolderId?: string;
   file: File;
 }): Promise<string> {
@@ -565,6 +852,8 @@ export async function uploadDeveloperImage(params: {
   const folderSegment =
     params.kind === "avatar"
       ? `barq-app-store/avatars/${params.uid}`
+      : params.kind === "payment"
+      ? `barq-app-store/payments/${params.uid}`
       : `barq-app-store/${params.kind}s/${params.uid}/${params.appFolderId || "drafts"}`;
 
   const formData = new FormData();
